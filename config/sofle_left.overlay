@@ -1,4 +1,4 @@
-#include <input/processors.dtsi>
+#include "sofle.overlay"
 
 &trackpad_listener {
     status = "okay";
