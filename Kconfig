@@ -1,0 +1,7 @@
+config INPUT_A320
+    bool "Avago A320 BlackBerry optical trackpad driver"
+    default y
+    depends on DT_HAS_AVAGO_A320_ENABLED
+    select I2C
+    help
+      Enable driver for Avago/PixArt A320 optical finger navigation sensor.
