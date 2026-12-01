@@ -9,9 +9,10 @@
 
 LOG_MODULE_REGISTER(a320, CONFIG_INPUT_LOG_LEVEL);
 
-#define A320_REG_MOTION  0x02
-#define A320_REG_DELTA_X 0x03
-#define A320_REG_DELTA_Y 0x04
+#define A320_REG_MOTION     0x02
+#define A320_REG_DELTA_X    0x03
+#define A320_REG_DELTA_Y    0x04
+#define A320_REG_SOFT_RESET 0x3A
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -55,6 +56,7 @@ static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb
 static int a320_init(const struct device *dev) {
     const struct a320_config *cfg = dev->config;
     struct a320_data *data = dev->data;
+    uint8_t dummy = 0;
 
     if (!i2c_is_ready_dt(&cfg->i2c) || !gpio_is_ready_dt(&cfg->irq_gpio)) {
         return -ENODEV;
@@ -63,10 +65,22 @@ static int a320_init(const struct device *dev) {
     data->dev = dev;
     k_work_init(&data->work, a320_work_handler);
 
+    /* Мягкий сброс чипа A320 и очистка зависшего прерывания MOTION_N */
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
+    k_msleep(50);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &dummy);
+
     gpio_pin_configure_dt(&cfg->irq_gpio, GPIO_INPUT);
     gpio_init_callback(&data->irq_cb, a320_irq_callback, BIT(cfg->irq_gpio.pin));
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
     gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
+
+    /* Если после инициализации пин всё ещё в активном состоянии (в нуле), вычитываем буфер */
+    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+        k_work_submit(&data->work);
+    }
 
     return 0;
 }
