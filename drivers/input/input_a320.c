@@ -12,7 +12,11 @@ LOG_MODULE_REGISTER(a320, CONFIG_INPUT_LOG_LEVEL);
 #define A320_REG_MOTION     0x02
 #define A320_REG_DELTA_X    0x03
 #define A320_REG_DELTA_Y    0x04
+#define A320_REG_SQUAL      0x05
 #define A320_REG_SOFT_RESET 0x3A
+
+/* Минимальный порог качества поверхности (отсекает фантомные срабатывания без пальца) */
+#define A320_MIN_SQUAL      15
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -28,22 +32,29 @@ struct a320_data {
 static void a320_work_handler(struct k_work *work) {
     struct a320_data *data = CONTAINER_OF(work, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
-    uint8_t motion = 0;
+    uint8_t motion = 0, squal = 0;
     int8_t dx = 0, dy = 0;
 
     if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) < 0) {
         return;
     }
 
-    if (motion & 0x80) {
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
+    /* Обязательно вычитываем Delta_X и Delta_Y, чтобы сбросить линию прерывания MOTION_N */
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
 
-        if (dx != 0) {
-            input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+    /* Отправляем движение только если есть флаг motion И палец реально на датчике */
+    if ((motion & 0x80) && (squal >= A320_MIN_SQUAL)) {
+        /* Делим на 2 для плавности (уберите "/ 2", если покажется медленно) */
+        int16_t scaled_x = dx / 2;
+        int16_t scaled_y = dy / 2;
+
+        if (scaled_x != 0) {
+            input_report_rel(data->dev, INPUT_REL_X, scaled_x, (scaled_y == 0), K_FOREVER);
         }
-        if (dy != 0) {
-            input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+        if (scaled_y != 0) {
+            input_report_rel(data->dev, INPUT_REL_Y, scaled_y, true, K_FOREVER);
         }
     }
 }
@@ -65,7 +76,7 @@ static int a320_init(const struct device *dev) {
     data->dev = dev;
     k_work_init(&data->work, a320_work_handler);
 
-    /* Мягкий сброс чипа A320 и очистка зависшего прерывания MOTION_N */
+    /* Мягкий сброс чипа A320 */
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(50);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
@@ -77,7 +88,6 @@ static int a320_init(const struct device *dev) {
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
     gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
 
-    /* Если после инициализации пин всё ещё в активном состоянии (в нуле), вычитываем буфер */
     if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
         k_work_submit(&data->work);
     }
