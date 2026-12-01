@@ -5,3 +5,4 @@
     /* Если после сборки курсор поедет вбок/инвертированно, раскомментируйте строку ниже: */
     /* input-processors = <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP | INPUT_TRANSFORM_X_INVERT)>; */
 };
+
