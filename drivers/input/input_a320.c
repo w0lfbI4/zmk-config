@@ -14,9 +14,10 @@ LOG_MODULE_REGISTER(a320, CONFIG_INPUT_LOG_LEVEL);
 #define A320_REG_DELTA_Y    0x04
 #define A320_REG_SQUAL      0x05
 #define A320_REG_SOFT_RESET 0x3A
+#define A320_REG_OFN_ENGINE 0x60
 
-/* Минимальный порог качества поверхности (отсекает фантомные срабатывания без пальца) */
-#define A320_MIN_SQUAL      15
+/* Порог качества поверхности (отсекает ложные срабатывания без пальца) */
+#define A320_MIN_SQUAL      25
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -39,14 +40,13 @@ static void a320_work_handler(struct k_work *work) {
         return;
     }
 
-    /* Обязательно вычитываем Delta_X и Delta_Y, чтобы сбросить линию прерывания MOTION_N */
+    /* Всегда вычитываем Delta_X и Delta_Y, чтобы сбросить линию прерывания MOTION_N */
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
 
-    /* Отправляем движение только если есть флаг motion И палец реально на датчике */
+    /* Проверяем флаг движения (0x80) и достаточное качество контакта с пальцем */
     if ((motion & 0x80) && (squal >= A320_MIN_SQUAL)) {
-        /* Делим на 2 для плавности (уберите "/ 2", если покажется медленно) */
         int16_t scaled_x = dx / 2;
         int16_t scaled_y = dy / 2;
 
@@ -76,9 +76,15 @@ static int a320_init(const struct device *dev) {
     data->dev = dev;
     k_work_init(&data->work, a320_work_handler);
 
-    /* Мягкий сброс чипа A320 */
+    /* 1. Мягкий сброс чипа A320 */
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(50);
+
+    /* 2. Включаем встроенный OFN-движок (подавление шумов, авто-детекция пальца и калибровка) */
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
+    k_msleep(10);
+
+    /* 3. Очищаем стартовый буфер прерываний */
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &dummy);
