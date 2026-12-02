@@ -12,12 +12,8 @@ LOG_MODULE_REGISTER(a320, CONFIG_INPUT_LOG_LEVEL);
 #define A320_REG_MOTION     0x02
 #define A320_REG_DELTA_X    0x03
 #define A320_REG_DELTA_Y    0x04
-#define A320_REG_SQUAL      0x05
 #define A320_REG_SOFT_RESET 0x3A
 #define A320_REG_OFN_ENGINE 0x60
-
-/* Сниженный порог качества контакта: отсекает воздух, но пропускает лёгкое касание */
-#define A320_MIN_SQUAL      8
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -33,36 +29,33 @@ struct a320_data {
 static void a320_work_handler(struct k_work *work) {
     struct a320_data *data = CONTAINER_OF(work, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
-    uint8_t motion = 0, squal = 0;
+    uint8_t motion = 0;
     int8_t dx = 0, dy = 0;
 
-    /* Вычитываем буфер в цикле до тех пор, пока датчик удерживает линию прерывания */
-    while (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) < 0) {
-            break;
-        }
+    if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
+        if (motion & 0x80) {
+            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
+            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
 
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
-
-        if ((motion & 0x80) && (squal >= A320_MIN_SQUAL)) {
             if (dx != 0) {
                 input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
             }
             if (dy != 0) {
                 input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
             }
-        } else {
-            if (!(motion & 0x80)) {
-                break;
-            }
         }
     }
+
+    /* Снова включаем уровневое прерывание: если датчик ещё держит 0 В, сработает мгновенно */
+    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_LEVEL_ACTIVE);
 }
 
 static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {
     struct a320_data *data = CONTAINER_OF(cb, struct a320_data, irq_cb);
+    const struct a320_config *cfg = data->dev->config;
+
+    /* Отключаем прерывание на время чтения по I2C, чтобы не забить очередь задач */
+    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_DISABLE);
     k_work_submit(&data->work);
 }
 
@@ -82,8 +75,8 @@ static int a320_init(const struct device *dev) {
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(50);
 
-    /* 2. Включаем встроенный OFN-движок (подавление шумов и авто-детекция пальца) */
-    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
+    /* 2. Включаем OFN-движок без глубокого сна (0xA4 вместо 0xE4 — мгновенный отклик без задержки) */
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xA4);
     k_msleep(10);
 
     /* 3. Очищаем стартовый буфер */
@@ -94,11 +87,7 @@ static int a320_init(const struct device *dev) {
     gpio_pin_configure_dt(&cfg->irq_gpio, GPIO_INPUT);
     gpio_init_callback(&data->irq_cb, a320_irq_callback, BIT(cfg->irq_gpio.pin));
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
-    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
-
-    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_submit(&data->work);
-    }
+    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_LEVEL_ACTIVE);
 
     return 0;
 }
