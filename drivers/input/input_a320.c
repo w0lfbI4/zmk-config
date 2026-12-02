@@ -9,13 +9,15 @@
 
 LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 
-#define A320_REG_PRODUCT_ID     0x00
 #define A320_REG_MOTION         0x02
 #define A320_REG_DELTA_X        0x03
 #define A320_REG_DELTA_Y        0x04
 #define A320_REG_SOFT_RESET     0x3A
 #define A320_REG_OFN_ENGINE     0x60
 #define A320_REG_OFN_RESOLUTION 0x62
+#define A320_REG_OFN_SPEED_CTRL 0x63
+#define A320_REG_OFN_QUANT_TH   0x6A
+#define A320_REG_LED_CTRL       0x77
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -45,7 +47,6 @@ static void a320_work_handler(struct k_work *work) {
         i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
         i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
 
-        /* Проверяем бит движения (0x80) и отсутствие переполнения счётчика (0x10) */
         if ((motion & 0x80) && !(motion & 0x10)) {
             int8_t dx = clamp_delta((int8_t)raw_x);
             int8_t dy = clamp_delta((int8_t)raw_y);
@@ -95,8 +96,12 @@ static int a320_init(const struct device *dev) {
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(100);
 
+    /* Включаем OFN, максимальное разрешение (0x1B), низкий порог контраста кожи (0x04) и полную яркость ИК-диода */
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
-    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_RESOLUTION, 0x1A);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_RESOLUTION, 0x1B);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_SPEED_CTRL, 0x04);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_QUANT_TH, 0x04);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_LED_CTRL, 0x00);
     k_msleep(10);
 
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
