@@ -4,7 +4,8 @@
     trackpad: trackpad@3b {
         compatible = "avago,a320";
         reg = <0x3b>;
-        irq-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>; /* P1.07 (отверстие 107) */
+        irq-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;   /* P1.07 (отверстие 107) */
+        reset-gpios = <&gpio1 2 GPIO_ACTIVE_LOW>; /* P1.02 (отверстие 102) */
         status = "okay";
     };
 };
@@ -12,4 +13,3 @@
 &trackpad_split {
     device = <&trackpad>;
 };
-//end
