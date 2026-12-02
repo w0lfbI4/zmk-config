@@ -10,13 +10,12 @@
 LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 
 #define A320_REG_PRODUCT_ID     0x00
-#define A320_REG_REVISION_ID    0x01
 #define A320_REG_MOTION         0x02
 #define A320_REG_DELTA_X        0x03
 #define A320_REG_DELTA_Y        0x04
-#define A320_REG_SQUAL          0x05
 #define A320_REG_SOFT_RESET     0x3A
 #define A320_REG_OFN_ENGINE     0x60
+#define A320_REG_OFN_RESOLUTION 0x62
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -30,38 +29,47 @@ struct a320_data {
     uint8_t idle_ticks;
 };
 
+static inline int8_t clamp_delta(int8_t val) {
+    if (val > 25) return 25;
+    if (val < -25) return -25;
+    return val;
+}
+
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
-    uint8_t motion = 0, squal = 0;
-    int8_t dx = 0, dy = 0;
+    uint8_t motion = 0, raw_x = 0, raw_y = 0;
 
-    int err = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion);
-    if (err == 0) {
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
-        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
+    if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
+        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
+        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
 
-        if ((motion & 0x80) && (dx != 0 || dy != 0)) {
-            LOG_INF("M:0x%02x dX:%d dY:%d SQ:%d", motion, dx, dy, squal);
-            data->idle_ticks = 0;
-            if (dx != 0) {
-                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
-            }
-            if (dy != 0) {
-                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+        /* Проверяем бит движения (0x80) и отсутствие переполнения счётчика (0x10) */
+        if ((motion & 0x80) && !(motion & 0x10)) {
+            int8_t dx = clamp_delta((int8_t)raw_x);
+            int8_t dy = clamp_delta((int8_t)raw_y);
+
+            if (dx != 0 || dy != 0) {
+                data->idle_ticks = 0;
+                if (dx != 0) {
+                    input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+                }
+                if (dy != 0) {
+                    input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+                }
+            } else {
+                data->idle_ticks++;
             }
         } else {
             data->idle_ticks++;
         }
     } else {
-        LOG_ERR("I2C read err: %d", err);
         data->idle_ticks++;
     }
 
     if (data->idle_ticks < 6 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_schedule(&data->work, K_MSEC(10));
+        k_work_schedule(&data->work, K_MSEC(6));
     }
 }
 
@@ -74,7 +82,7 @@ static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb
 static int a320_init(const struct device *dev) {
     const struct a320_config *cfg = dev->config;
     struct a320_data *data = dev->data;
-    uint8_t pid = 0, rev = 0, dummy = 0;
+    uint8_t dummy = 0;
 
     if (!i2c_is_ready_dt(&cfg->i2c) || !gpio_is_ready_dt(&cfg->irq_gpio)) {
         return -ENODEV;
@@ -87,11 +95,8 @@ static int a320_init(const struct device *dev) {
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(100);
 
-    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_PRODUCT_ID, &pid);
-    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_REVISION_ID, &rev);
-    LOG_INF("Trackpad init! PID=0x%02x REV=0x%02x", pid, rev);
-
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_RESOLUTION, 0x1A);
     k_msleep(10);
 
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
