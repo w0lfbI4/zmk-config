@@ -8,4 +8,8 @@ properties:
   irq-gpios:
     type: phandle-array
     required: true
-    description: Motion interrupt pin (MOTION_N, active low)
+    description: Motion interrupt pin (active low)
+  reset-gpios:
+    type: phandle-array
+    required: false
+    description: Hardware reset pin NRST (active low)
