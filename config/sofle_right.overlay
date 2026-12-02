@@ -13,3 +13,4 @@
 &trackpad_split {
     device = <&trackpad>;
 };
+//end
