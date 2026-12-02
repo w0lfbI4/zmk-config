@@ -23,11 +23,12 @@ struct a320_config {
 struct a320_data {
     const struct device *dev;
     struct gpio_callback irq_cb;
-    struct k_work work;
+    struct k_work_delayable work;
 };
 
 static void a320_work_handler(struct k_work *work) {
-    struct a320_data *data = CONTAINER_OF(work, struct a320_data, work);
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
     uint8_t motion = 0;
     int8_t dx = 0, dy = 0;
@@ -46,17 +47,15 @@ static void a320_work_handler(struct k_work *work) {
         }
     }
 
-    /* Снова включаем уровневое прерывание: если датчик ещё держит 0 В, сработает мгновенно */
-    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_LEVEL_ACTIVE);
+    /* Если датчик всё ещё удерживает пин прерывания в активном нуле — продолжаем опрос каждые 10 мс */
+    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+        k_work_schedule(&data->work, K_MSEC(10));
+    }
 }
 
 static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {
     struct a320_data *data = CONTAINER_OF(cb, struct a320_data, irq_cb);
-    const struct a320_config *cfg = data->dev->config;
-
-    /* Отключаем прерывание на время чтения по I2C, чтобы не забить очередь задач */
-    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_DISABLE);
-    k_work_submit(&data->work);
+    k_work_schedule(&data->work, K_NO_WAIT);
 }
 
 static int a320_init(const struct device *dev) {
@@ -69,14 +68,14 @@ static int a320_init(const struct device *dev) {
     }
 
     data->dev = dev;
-    k_work_init(&data->work, a320_work_handler);
+    k_work_init_delayable(&data->work, a320_work_handler);
 
     /* 1. Мягкий сброс чипа A320 */
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(50);
 
-    /* 2. Включаем OFN-движок без глубокого сна (0xA4 вместо 0xE4 — мгновенный отклик без задержки) */
-    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xA4);
+    /* 2. Возвращаем рабочее значение 0xE4, с которым чип корректно видел палец */
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
     k_msleep(10);
 
     /* 3. Очищаем стартовый буфер */
@@ -87,7 +86,11 @@ static int a320_init(const struct device *dev) {
     gpio_pin_configure_dt(&cfg->irq_gpio, GPIO_INPUT);
     gpio_init_callback(&data->irq_cb, a320_irq_callback, BIT(cfg->irq_gpio.pin));
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
-    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_LEVEL_ACTIVE);
+    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
+
+    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+        k_work_schedule(&data->work, K_NO_WAIT);
+    }
 
     return 0;
 }
