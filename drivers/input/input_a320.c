@@ -9,11 +9,12 @@
 
 LOG_MODULE_REGISTER(a320, CONFIG_INPUT_LOG_LEVEL);
 
-#define A320_REG_MOTION     0x02
-#define A320_REG_DELTA_X    0x03
-#define A320_REG_DELTA_Y    0x04
-#define A320_REG_SOFT_RESET 0x3A
-#define A320_REG_OFN_ENGINE 0x60
+#define A320_REG_MOTION         0x02
+#define A320_REG_DELTA_X        0x03
+#define A320_REG_DELTA_Y        0x04
+#define A320_REG_SOFT_RESET     0x3A
+#define A320_REG_OFN_ENGINE     0x60
+#define A320_REG_OFN_RESOLUTION 0x62
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -24,6 +25,10 @@ struct a320_data {
     const struct device *dev;
     struct gpio_callback irq_cb;
     struct k_work_delayable work;
+    int16_t acc_x;
+    int16_t acc_y;
+    uint8_t poll_cnt;
+    uint8_t idle_ticks;
 };
 
 static void a320_work_handler(struct k_work *work) {
@@ -34,27 +39,43 @@ static void a320_work_handler(struct k_work *work) {
     int8_t dx = 0, dy = 0;
 
     if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
-        if (motion & 0x80) {
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
+        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, (uint8_t *)&dx);
+        i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, (uint8_t *)&dy);
 
-            if (dx != 0) {
-                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
-            }
-            if (dy != 0) {
-                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
-            }
+        if ((motion & 0x80) && (dx != 0 || dy != 0)) {
+            data->acc_x += dx;
+            data->acc_y += dy;
+            data->idle_ticks = 0;
+        } else {
+            data->idle_ticks++;
         }
+    } else {
+        data->idle_ticks++;
     }
 
-    /* Если датчик всё ещё удерживает пин прерывания в активном нуле — продолжаем опрос каждые 10 мс */
-    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_schedule(&data->work, K_MSEC(10));
+    data->poll_cnt++;
+
+    /* Отправляем накопленный вектор каждые 3 тика (15 мс) — без перегрузки Bluetooth */
+    if (data->poll_cnt >= 3 || data->idle_ticks >= 6) {
+        if (data->acc_x != 0) {
+            input_report_rel(data->dev, INPUT_REL_X, data->acc_x, (data->acc_y == 0), K_FOREVER);
+        }
+        if (data->acc_y != 0) {
+            input_report_rel(data->dev, INPUT_REL_Y, data->acc_y, true, K_FOREVER);
+        }
+        data->acc_x = 0;
+        data->acc_y = 0;
+        data->poll_cnt = 0;
+    }
+
+    if (data->idle_ticks < 6 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+        k_work_schedule(&data->work, K_MSEC(5));
     }
 }
 
 static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {
     struct a320_data *data = CONTAINER_OF(cb, struct a320_data, irq_cb);
+    data->idle_ticks = 0;
     k_work_schedule(&data->work, K_NO_WAIT);
 }
 
@@ -68,17 +89,20 @@ static int a320_init(const struct device *dev) {
     }
 
     data->dev = dev;
+    data->acc_x = 0;
+    data->acc_y = 0;
+    data->poll_cnt = 0;
+    data->idle_ticks = 0;
     k_work_init_delayable(&data->work, a320_work_handler);
 
-    /* 1. Мягкий сброс чипа A320 */
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
     k_msleep(50);
 
-    /* 2. Возвращаем рабочее значение 0xE4, с которым чип корректно видел палец */
-    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE4);
+    /* Оптимальная связка для BlackBerry A320: OFN без глубокого сна + умеренное разрешение 0x12 */
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_ENGINE, 0xE0);
+    i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_OFN_RESOLUTION, 0x12);
     k_msleep(10);
 
-    /* 3. Очищаем стартовый буфер */
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &dummy);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &dummy);
