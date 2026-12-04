@@ -11,11 +11,13 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 
 #define A320_REG_MOTION         0x02
 #define A320_REG_DELTA_X        0x03
+#define A320_REG_DELTA_Y        0x04
+#define A320_REG_SQUAL          0x05
 #define A320_REG_LED_CONTROL    0x1A
 #define A320_REG_SOFT_RESET     0x3A
-#define A320_I2C_AUTO_INC       0x80
 
-#define A320_MIN_SQUAL          22
+
+#define A320_MIN_SQUAL          26
 
 struct a320_config {
     struct i2c_dt_spec i2c;
