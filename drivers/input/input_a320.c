@@ -16,7 +16,7 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 #define A320_REG_LED_CONTROL    0x1A
 #define A320_REG_SOFT_RESET     0x3A
 
-#define A320_MIN_SQUAL          16
+#define A320_MIN_SQUAL          22
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -36,8 +36,8 @@ struct a320_data {
 
 static const uint8_t a320_init_regs[][2] = {
     {0x60, 0xE4}, /* Включение OFN Engine и FPD */
-    {0x62, 0x1B}, /* Максимальное разрешение 1250 cpi для плавного трекинга */
-    {0x63, 0x04}, /* Фиксированный множитель скорости без резких скачков DPI */
+    {0x62, 0x12}, /* Комфортное разрешение ~500-750 cpi (убирает избыточную резкость) */
+    {0x63, 0x0E}, /* Штатный Speed Control по даташиту */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
     {0x6D, 0xC4}, {0x6E, 0x34}, {0x6F, 0x3C}, {0x70, 0x18}, {0x71, 0x20},
@@ -45,6 +45,7 @@ static const uint8_t a320_init_regs[][2] = {
     {0x75, 0x50}, /* Finger Presence Detect */
     {0x1A, 0x02}, /* Оптимальный ток ИК-диода 30 мА */
 };
+
 
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
@@ -98,11 +99,6 @@ static void a320_work_handler(struct k_work *work) {
                 input_report_rel(data->dev, INPUT_REL_Y, out_y, true, K_FOREVER);
             }
         } else if (data->idle_ticks >= 6) {
-            /* Доотправляем остаток при остановке пальца */
-            int16_t rem_x = (int16_t)(data->acc_x / 8);
-            int16_t rem_y = (int16_t)(data->acc_y / 8);
-            if (rem_x != 0) input_report_rel(data->dev, INPUT_REL_X, rem_x, (rem_y == 0), K_FOREVER);
-            if (rem_y != 0) input_report_rel(data->dev, INPUT_REL_Y, rem_y, true, K_FOREVER);
             data->acc_x = 0;
             data->acc_y = 0;
         }
