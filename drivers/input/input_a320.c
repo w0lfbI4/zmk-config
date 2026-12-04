@@ -11,10 +11,9 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 
 #define A320_REG_MOTION         0x02
 #define A320_REG_DELTA_X        0x03
-#define A320_REG_DELTA_Y        0x04
-#define A320_REG_SQUAL          0x05
 #define A320_REG_LED_CONTROL    0x1A
 #define A320_REG_SOFT_RESET     0x3A
+#define A320_I2C_AUTO_INC       0x80
 
 #define A320_MIN_SQUAL          22
 
@@ -28,57 +27,67 @@ struct a320_data {
     const struct device *dev;
     struct gpio_callback irq_cb;
     struct k_work_delayable work;
-    int32_t acc_x;
-    int32_t acc_y;
-    uint8_t tick_cnt;
     uint8_t idle_ticks;
 };
 
 static const uint8_t a320_init_regs[][2] = {
-    {0x60, 0xE4}, /* Включение OFN Engine и FPD */
-    {0x62, 0x08}, /* Низкое базовое разрешение (~500 cpi) для мягкой доводки */
-    {0x63, 0x04}, /* Отключаем резкое аппаратное ускорение (Speed Switching) */
+    {0x60, 0xF4}, /* Включаем OFN Engine + FPD + аппаратное сглаживание XY_Quant (стр. 15, п. 12) */
+    {0x62, 0x08}, /* Мягкое базовое разрешение (~500 cpi) */
+    {0x63, 0x04}, /* Линейный отклик без скачкообразного ускорения */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
     {0x6D, 0xC4}, {0x6E, 0x34}, {0x6F, 0x3C}, {0x70, 0x18}, {0x71, 0x20},
-    {0x73, 0x99}, {0x74, 0x02}, /* Встроенное XY-сглаживание */
+    {0x73, 0x99}, {0x74, 0x02}, /* Коэффициенты XY-сглаживания по даташиту */
     {0x75, 0x50}, /* Finger Presence Detect */
     {0x1A, 0x02}, /* Оптимальный ток ИК-диода 30 мА */
 };
-
-
 
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
-    uint8_t motion = 0, raw_x = 0, raw_y = 0, squal = 0;
+    uint8_t motion = 0;
+    uint8_t buf[3] = {0}; /* [0]=Delta_X (0x03), [1]=Delta_Y (0x04), [2]=SQUAL (0x05) */
+    int16_t sum_x = 0, sum_y = 0;
+    uint8_t reads = 0;
 
-    if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
+    /* Вычитываем FIFO-буфер до сброса бита MOT (0x80), как требует стр. 34 даташита */
+    while (reads < 8) {
+        if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) < 0) {
+            break;
+        }
+
         if (motion & 0x10) {
+            /* При переполнении OVF сбрасываем буфер записью в 0x02 (стр. 34) */
             i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
-            data->idle_ticks = 0;
-        } else if (motion & 0x80) {
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
+            break;
+        }
 
-            int8_t dx = (int8_t)raw_x;
-            int8_t dy = (int8_t)raw_y;
+        if (!(motion & 0x80)) {
+            break;
+        }
 
-            if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
-                data->idle_ticks = 0;
-                if (dx != 0) {
-                    input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
-                }
-                if (dy != 0) {
-                    input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
-                }
-            } else {
-                data->idle_ticks++;
+        /* Читаем Delta_X, Delta_Y и SQUAL из одного кадра через автоинкремент 0x83 (стр. 29) */
+        if (i2c_burst_read_dt(&cfg->i2c, A320_REG_DELTA_X | A320_I2C_AUTO_INC, buf, sizeof(buf)) == 0) {
+            int8_t dx = (int8_t)buf[0];
+            int8_t dy = (int8_t)buf[1];
+            uint8_t squal = buf[2];
+
+            if (squal >= A320_MIN_SQUAL) {
+                sum_x += dx;
+                sum_y += dy;
             }
-        } else {
-            data->idle_ticks++;
+        }
+        reads++;
+    }
+
+    if (sum_x != 0 || sum_y != 0) {
+        data->idle_ticks = 0;
+        if (sum_x != 0) {
+            input_report_rel(data->dev, INPUT_REL_X, sum_x, (sum_y == 0), K_FOREVER);
+        }
+        if (sum_y != 0) {
+            input_report_rel(data->dev, INPUT_REL_Y, sum_y, true, K_FOREVER);
         }
     } else {
         data->idle_ticks++;
@@ -98,16 +107,13 @@ static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb
 static int a320_init(const struct device *dev) {
     const struct a320_config *cfg = dev->config;
     struct a320_data *data = dev->data;
-    uint8_t dummy = 0;
+    uint8_t dummy[3] = {0};
 
     if (!i2c_is_ready_dt(&cfg->i2c) || !gpio_is_ready_dt(&cfg->irq_gpio)) {
         return -ENODEV;
     }
 
     data->dev = dev;
-    data->acc_x = 0;
-    data->acc_y = 0;
-    data->tick_cnt = 0;
     data->idle_ticks = 0;
     k_work_init_delayable(&data->work, a320_work_handler);
 
@@ -129,8 +135,7 @@ static int a320_init(const struct device *dev) {
     k_msleep(10);
 
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
-    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
-    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &dummy);
+    i2c_burst_read_dt(&cfg->i2c, A320_REG_DELTA_X | A320_I2C_AUTO_INC, dummy, sizeof(dummy));
 
     gpio_pin_configure_dt(&cfg->irq_gpio, GPIO_INPUT);
     gpio_init_callback(&data->irq_cb, a320_irq_callback, BIT(cfg->irq_gpio.pin));
