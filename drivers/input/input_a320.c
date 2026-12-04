@@ -16,7 +16,6 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 #define A320_REG_LED_CONTROL    0x1A
 #define A320_REG_SOFT_RESET     0x3A
 
-/* Минимальный порог качества текстуры (отсекает фантомные блики в темноте) */
 #define A320_MIN_SQUAL          16
 
 struct a320_config {
@@ -29,21 +28,22 @@ struct a320_data {
     const struct device *dev;
     struct gpio_callback irq_cb;
     struct k_work_delayable work;
-    int16_t filt_x;
-    int16_t filt_y;
+    int32_t acc_x;
+    int32_t acc_y;
+    uint8_t tick_cnt;
     uint8_t idle_ticks;
 };
 
 static const uint8_t a320_init_regs[][2] = {
     {0x60, 0xE4}, /* Включение OFN Engine и FPD */
-    {0x62, 0x1A}, /* Разрешение 1000 cpi */
-    {0x63, 0x0E}, /* Speed Control по даташиту */
+    {0x62, 0x1B}, /* Максимальное разрешение 1250 cpi для плавного трекинга */
+    {0x63, 0x04}, /* Фиксированный множитель скорости без резких скачков DPI */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
     {0x6D, 0xC4}, {0x6E, 0x34}, {0x6F, 0x3C}, {0x70, 0x18}, {0x71, 0x20},
     {0x73, 0x99}, {0x74, 0x02}, /* Встроенное XY-сглаживание */
     {0x75, 0x50}, /* Finger Presence Detect */
-    {0x1A, 0x02}, /* Снижаем ток ИК-диода до 9.6 мА (убирает блики в темноте и шум питания) */
+    {0x1A, 0x02}, /* Оптимальный ток ИК-диода 30 мА */
 };
 
 static void a320_work_handler(struct k_work *work) {
@@ -55,8 +55,6 @@ static void a320_work_handler(struct k_work *work) {
     if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
         if (motion & 0x10) {
             i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
-            data->filt_x = 0;
-            data->filt_y = 0;
             data->idle_ticks = 0;
         } else if (motion & 0x80) {
             i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
@@ -67,29 +65,12 @@ static void a320_work_handler(struct k_work *work) {
             int8_t dy = (int8_t)raw_y;
 
             if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
-                /* Мягкое сглаживание (с накоплением дробной части x4) */
-                data->filt_x = (data->filt_x + (int16_t)dx * 4) / 2;
-                data->filt_y = (data->filt_y + (int16_t)dy * 4) / 2;
-
-                int16_t out_x = data->filt_x / 4;
-                int16_t out_y = data->filt_y / 4;
-
-                data->filt_x %= 4;
-                data->filt_y %= 4;
+                /* Накапливаем без потерь (масштаб x8) */
+                data->acc_x += (int32_t)dx * 8;
+                data->acc_y += (int32_t)dy * 8;
                 data->idle_ticks = 0;
-
-                if (out_x != 0) {
-                    input_report_rel(data->dev, INPUT_REL_X, out_x, (out_y == 0), K_FOREVER);
-                }
-                if (out_y != 0) {
-                    input_report_rel(data->dev, INPUT_REL_Y, out_y, true, K_FOREVER);
-                }
             } else {
                 data->idle_ticks++;
-                if (data->idle_ticks >= 3) {
-                    data->filt_x = 0;
-                    data->filt_y = 0;
-                }
             }
         } else {
             data->idle_ticks++;
@@ -98,8 +79,38 @@ static void a320_work_handler(struct k_work *work) {
         data->idle_ticks++;
     }
 
+    data->tick_cnt++;
+
+    /* Отправляем один сглаженный пакет каждые 15 мс (3 тика по 5 мс) в такт BLE */
+    if (data->tick_cnt >= 3 || data->idle_ticks >= 6) {
+        /* Отдаём 75% накопленного вектора, а 25% оставляем на следующий кадр для плавности (EMA) */
+        int16_t out_x = (int16_t)((data->acc_x * 3) / 32);
+        int16_t out_y = (int16_t)((data->acc_y * 3) / 32);
+
+        if (out_x != 0 || out_y != 0) {
+            data->acc_x -= (int32_t)out_x * 8;
+            data->acc_y -= (int32_t)out_y * 8;
+
+            if (out_x != 0) {
+                input_report_rel(data->dev, INPUT_REL_X, out_x, (out_y == 0), K_FOREVER);
+            }
+            if (out_y != 0) {
+                input_report_rel(data->dev, INPUT_REL_Y, out_y, true, K_FOREVER);
+            }
+        } else if (data->idle_ticks >= 6) {
+            /* Доотправляем остаток при остановке пальца */
+            int16_t rem_x = (int16_t)(data->acc_x / 8);
+            int16_t rem_y = (int16_t)(data->acc_y / 8);
+            if (rem_x != 0) input_report_rel(data->dev, INPUT_REL_X, rem_x, (rem_y == 0), K_FOREVER);
+            if (rem_y != 0) input_report_rel(data->dev, INPUT_REL_Y, rem_y, true, K_FOREVER);
+            data->acc_x = 0;
+            data->acc_y = 0;
+        }
+        data->tick_cnt = 0;
+    }
+
     if (data->idle_ticks < 6 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_schedule(&data->work, K_MSEC(8));
+        k_work_schedule(&data->work, K_MSEC(5));
     }
 }
 
@@ -119,8 +130,9 @@ static int a320_init(const struct device *dev) {
     }
 
     data->dev = dev;
-    data->filt_x = 0;
-    data->filt_y = 0;
+    data->acc_x = 0;
+    data->acc_y = 0;
+    data->tick_cnt = 0;
     data->idle_ticks = 0;
     k_work_init_delayable(&data->work, a320_work_handler);
 
