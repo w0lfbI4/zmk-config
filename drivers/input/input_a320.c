@@ -67,10 +67,13 @@ static void a320_work_handler(struct k_work *work) {
             int8_t dy = (int8_t)raw_y;
 
             if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
-                /* Накапливаем без потерь (масштаб x8) */
-                data->acc_x += (int32_t)dx * 8;
-                data->acc_y += (int32_t)dy * 8;
                 data->idle_ticks = 0;
+                if (dx != 0) {
+                    input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+                }
+                if (dy != 0) {
+                    input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+                }
             } else {
                 data->idle_ticks++;
             }
@@ -81,33 +84,8 @@ static void a320_work_handler(struct k_work *work) {
         data->idle_ticks++;
     }
 
-    data->tick_cnt++;
-
-    /* Отправляем один сглаженный пакет каждые 15 мс (3 тика по 5 мс) в такт BLE */
-    if (data->tick_cnt >= 3 || data->idle_ticks >= 6) {
-        /* Отдаём 75% накопленного вектора, а 25% оставляем на следующий кадр для плавности (EMA) */
-        int16_t out_x = (int16_t)((data->acc_x * 3) / 32);
-        int16_t out_y = (int16_t)((data->acc_y * 3) / 32);
-
-        if (out_x != 0 || out_y != 0) {
-            data->acc_x -= (int32_t)out_x * 8;
-            data->acc_y -= (int32_t)out_y * 8;
-
-            if (out_x != 0) {
-                input_report_rel(data->dev, INPUT_REL_X, out_x, (out_y == 0), K_FOREVER);
-            }
-            if (out_y != 0) {
-                input_report_rel(data->dev, INPUT_REL_Y, out_y, true, K_FOREVER);
-            }
-        } else if (data->idle_ticks >= 6) {
-            data->acc_x = 0;
-            data->acc_y = 0;
-        }
-        data->tick_cnt = 0;
-    }
-
-    if (data->idle_ticks < 6 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_schedule(&data->work, K_MSEC(5));
+    if (data->idle_ticks < 5 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+        k_work_schedule(&data->work, K_MSEC(8));
     }
 }
 
