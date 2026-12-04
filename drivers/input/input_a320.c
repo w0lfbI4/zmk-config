@@ -16,8 +16,7 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 #define A320_REG_LED_CONTROL    0x1A
 #define A320_REG_SOFT_RESET     0x3A
 
-
-#define A320_MIN_SQUAL          26
+#define A320_MIN_SQUAL          22
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -33,7 +32,7 @@ struct a320_data {
 };
 
 static const uint8_t a320_init_regs[][2] = {
-    {0x60, 0xE4}, /* Возвращаем стандартный режим OFN Engine + FPD без искажения XY_Quant */
+    {0x60, 0xE4}, /* Стандартный режим OFN Engine + FPD */
     {0x62, 0x08}, /* Мягкое базовое разрешение (~500 cpi) */
     {0x63, 0x04}, /* Линейный отклик без скачкообразного ускорения */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
@@ -93,7 +92,7 @@ static void a320_irq_callback(const struct device *dev, struct gpio_callback *cb
 static int a320_init(const struct device *dev) {
     const struct a320_config *cfg = dev->config;
     struct a320_data *data = dev->data;
-    uint8_t dummy[3] = {0};
+    uint8_t dummy = 0;
 
     if (!i2c_is_ready_dt(&cfg->i2c) || !gpio_is_ready_dt(&cfg->irq_gpio)) {
         return -ENODEV;
@@ -121,7 +120,8 @@ static int a320_init(const struct device *dev) {
     k_msleep(10);
 
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
-    i2c_burst_read_dt(&cfg->i2c, A320_REG_DELTA_X | A320_I2C_AUTO_INC, dummy, sizeof(dummy));
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
+    i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &dummy);
 
     gpio_pin_configure_dt(&cfg->irq_gpio, GPIO_INPUT);
     gpio_init_callback(&data->irq_cb, a320_irq_callback, BIT(cfg->irq_gpio.pin));
