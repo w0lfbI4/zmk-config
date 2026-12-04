@@ -36,8 +36,8 @@ struct a320_data {
 
 static const uint8_t a320_init_regs[][2] = {
     {0x60, 0xE4}, /* Включение OFN Engine и FPD */
-    {0x62, 0x12}, /* Комфортное разрешение ~500-750 cpi (убирает избыточную резкость) */
-    {0x63, 0x0E}, /* Штатный Speed Control по даташиту */
+    {0x62, 0x08}, /* Низкое базовое разрешение (~500 cpi) для мягкой доводки */
+    {0x63, 0x04}, /* Отключаем резкое аппаратное ускорение (Speed Switching) */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
     {0x6D, 0xC4}, {0x6E, 0x34}, {0x6F, 0x3C}, {0x70, 0x18}, {0x71, 0x20},
@@ -45,6 +45,7 @@ static const uint8_t a320_init_regs[][2] = {
     {0x75, 0x50}, /* Finger Presence Detect */
     {0x1A, 0x02}, /* Оптимальный ток ИК-диода 30 мА */
 };
+
 
 
 static void a320_work_handler(struct k_work *work) {
