@@ -42,77 +42,99 @@ static const uint8_t a320_init_regs[][2] = {
     {0x1A, 0x01}, /* Оптимальный ток ИК-диода 30 мА */
 };
 
+#define A320_MAX_DRAIN_READS      8
+
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
     const struct a320_config *cfg = data->dev->config;
     uint8_t motion = 0, raw_x = 0, raw_y = 0, squal = 0;
+    int ret;
+    int reads;
+    bool drain_limit_reached = false;
 
-    int ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion);
-    if (ret == 0) {
+    /*
+     * A320 can retain motion in its internal counters. Drain each reported
+     * sample and re-read MOTION until MOT clears, but bound the work duration.
+     */
+    for (reads = 0; reads < A320_MAX_DRAIN_READS; reads++) {
+        ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion);
+        if (ret < 0) {
+            LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
+                    A320_REG_MOTION, ret);
+            data->idle_ticks++;
+            break;
+        }
+
+        if (!(motion & 0x80)) {
+            data->idle_ticks++;
+            break;
+        }
+
         if (motion & 0x10) {
-            LOG_WRN("MOTION OVF set (MOTION=0x%02X); clearing motion register", motion);
-            ret = i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
-            if (ret < 0) {
-                LOG_ERR("I2C write failed: reg 0x%02X, error %d",
-                        A320_REG_MOTION, ret);
-            }
+            LOG_WRN("MOTION OVF set (MOTION=0x%02X); draining deltas without clearing register",
+                    motion);
+        }
+
+        /* Read X then Y as required by the A320 motion-data sequence. */
+        ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
+        if (ret < 0) {
+            LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
+                    A320_REG_DELTA_X, ret);
+            data->idle_ticks++;
+            break;
+        }
+
+        ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
+        if (ret < 0) {
+            LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
+                    A320_REG_DELTA_Y, ret);
+            data->idle_ticks++;
+            break;
+        }
+
+        ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
+        if (ret < 0) {
+            LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
+                    A320_REG_SQUAL, ret);
+            data->idle_ticks++;
+            continue;
+        }
+
+        int8_t dx = (int8_t)raw_x;
+        int8_t dy = (int8_t)raw_y;
+        uint32_t now = k_uptime_get_32();
+        uint32_t dt = data->last_motion_ms
+                          ? now - data->last_motion_ms
+                          : 0;
+
+        data->last_motion_ms = now;
+
+        LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
+                motion, dx, dy, squal, dt);
+
+        if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
             data->idle_ticks = 0;
-        } else if (motion & 0x80) {
-            ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
-            if (ret < 0) {
-                LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
-                        A320_REG_DELTA_X, ret);
-                data->idle_ticks++;
-            } else {
-                ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
-                if (ret < 0) {
-                    LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
-                            A320_REG_DELTA_Y, ret);
-                    data->idle_ticks++;
-                } else {
-                    ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
-                    if (ret < 0) {
-                        LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
-                                A320_REG_SQUAL, ret);
-                        data->idle_ticks++;
-                    } else {
-                        int8_t dx = (int8_t)raw_x;
-                        int8_t dy = (int8_t)raw_y;
-
-                        uint32_t now = k_uptime_get_32();
-                        uint32_t dt = data->last_motion_ms
-                                          ? now - data->last_motion_ms
-                                          : 0;
-
-                        data->last_motion_ms = now;
-
-                        LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
-                                motion, dx, dy, squal, dt);
-                        if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
-                            data->idle_ticks = 0;
-                            if (dx != 0) {
-                                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
-                            }
-                            if (dy != 0) {
-                                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
-                            }
-                        } else {
-                            data->idle_ticks++;
-                        }
-                    }
-                }
+            if (dx != 0) {
+                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+            }
+            if (dy != 0) {
+                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
             }
         } else {
             data->idle_ticks++;
         }
-    } else {
-        LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
-                A320_REG_MOTION, ret);
-        data->idle_ticks++;
+
+        if (reads == A320_MAX_DRAIN_READS - 1) {
+            drain_limit_reached = true;
+        }
     }
 
-    if (data->idle_ticks < 5 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+    if (drain_limit_reached) {
+        /* More motion may remain; continue draining in a fresh work item. */
+        data->idle_ticks = 0;
+        k_work_schedule(&data->work, K_NO_WAIT);
+    } else if (data->idle_ticks < 5 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
         k_work_schedule(&data->work, K_MSEC(8));
     }
 }
