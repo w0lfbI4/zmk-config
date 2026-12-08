@@ -33,6 +33,7 @@ struct a320_data {
     uint8_t idle_ticks;
     uint32_t last_motion_ms;
     uint32_t last_verify_ms;
+    uint32_t last_identity_ms;
     int32_t remainder_x;
     int32_t remainder_y;
 };
@@ -54,6 +55,7 @@ static const uint8_t a320_verify_regs[][2] = {
 };
 
 #define A320_MAX_DRAIN_READS      8
+#define A320_IDENTITY_INTERVAL_MS 5000U
 
 /*
  * nice!nano v2 Pro Micro I2C pins:
@@ -135,6 +137,13 @@ static void a320_work_handler(struct k_work *work) {
     int reads;
     bool drain_limit_reached = false;
     uint32_t verify_now = k_uptime_get_32();
+
+    /* Repeat identity reads every 5 seconds so logs can be captured after boot. */
+    if ((uint32_t)(verify_now - data->last_identity_ms) >=
+        A320_IDENTITY_INTERVAL_MS) {
+        data->last_identity_ms = verify_now;
+        a320_read_identity(cfg, "periodic");
+    }
 
     /* Read back the three configuration registers every 30 seconds. */
     if ((uint32_t)(verify_now - data->last_verify_ms) >= 30000U) {
@@ -307,10 +316,8 @@ static int a320_init(const struct device *dev) {
     data->dev = dev;
     data->idle_ticks = 0;
     data->last_verify_ms = k_uptime_get_32();
+    data->last_identity_ms = k_uptime_get_32();
     k_work_init_delayable(&data->work, a320_work_handler);
-
-    /* Read identity before reset, then again after reset and before config writes. */
-    a320_read_identity(cfg, "before reset");
 
     if (gpio_is_ready_dt(&cfg->reset_gpio)) {
         gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_INACTIVE);
@@ -324,7 +331,6 @@ static int a320_init(const struct device *dev) {
         k_msleep(100);
     }
 
-    a320_read_identity(cfg, "after reset");
 
     for (size_t i = 0; i < ARRAY_SIZE(a320_init_regs); i++) {
         i2c_reg_write_byte_dt(&cfg->i2c, a320_init_regs[i][0], a320_init_regs[i][1]);
@@ -357,9 +363,8 @@ static int a320_init(const struct device *dev) {
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
     gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
 
-    if (gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
-        k_work_schedule(&data->work, K_NO_WAIT);
-    }
+    /* Start delayed polling unconditionally; identity is checked every 5 s. */
+    k_work_schedule(&data->work, K_MSEC(A320_IDENTITY_INTERVAL_MS));
 
     return 0;
 }
