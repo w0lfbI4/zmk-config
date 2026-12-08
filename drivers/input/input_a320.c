@@ -32,6 +32,7 @@ struct a320_data {
     struct k_work_delayable work;
     uint8_t idle_ticks;
     uint32_t last_motion_ms;
+    uint32_t last_verify_ms;
     int32_t remainder_x;
     int32_t remainder_y;
 };
@@ -83,6 +84,28 @@ static void a320_work_handler(struct k_work *work) {
     int ret;
     int reads;
     bool drain_limit_reached = false;
+    uint32_t verify_now = k_uptime_get_32();
+
+    /* Read back the three configuration registers every 30 seconds. */
+    if ((uint32_t)(verify_now - data->last_verify_ms) >= 30000U) {
+        data->last_verify_ms = verify_now;
+
+        for (size_t i = 0; i < ARRAY_SIZE(a320_verify_regs); i++) {
+            uint8_t value = 0;
+            uint8_t reg = a320_verify_regs[i][0];
+            uint8_t expected = a320_verify_regs[i][1];
+            int verify_ret = i2c_reg_read_byte_dt(&cfg->i2c, reg, &value);
+
+            if (verify_ret < 0) {
+                LOG_WRN("Periodic config read failed: reg 0x%02X, error %d",
+                        reg, verify_ret);
+            } else {
+                LOG_INF("Periodic config: reg 0x%02X expected 0x%02X, got 0x%02X (%s)",
+                        reg, expected, value,
+                        value == expected ? "MATCH" : "MISMATCH");
+            }
+        }
+    }
 
     /*
      * A320 can retain motion in its internal counters. Drain each reported
@@ -233,6 +256,7 @@ static int a320_init(const struct device *dev) {
 
     data->dev = dev;
     data->idle_ticks = 0;
+    data->last_verify_ms = k_uptime_get_32();
     k_work_init_delayable(&data->work, a320_work_handler);
 
     if (gpio_is_ready_dt(&cfg->reset_gpio)) {
