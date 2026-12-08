@@ -37,7 +37,7 @@ struct a320_data {
     int32_t remainder_y;
 };
 static const uint8_t a320_init_regs[][2] = {
-    {0x60, 0xE4}, /* OFN Engine configuration from the ADBS-A320 datasheet */
+    {0x60, 0xA4}, /* OFN engine enabled; speed switching disabled for fixed-CPI test */
     {0x62, 0x12}, /* Recommended wake resolution and 500 CPI setting */
     {0x63, 0x0E}, /* Recommended speed-switching configuration */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
@@ -48,7 +48,7 @@ static const uint8_t a320_init_regs[][2] = {
 };
 
 static const uint8_t a320_verify_regs[][2] = {
-    {0x60, 0xE4},
+    {0x60, 0xA4},
     {0x62, 0x12},
     {0x63, 0x0E},
 };
