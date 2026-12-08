@@ -36,14 +36,20 @@ struct a320_data {
     int32_t remainder_y;
 };
 static const uint8_t a320_init_regs[][2] = {
-    {0x60, 0xE4}, /* Стандартный режим OFN Engine + FPD */
-    {0x62, 0x08}, /* Мягкое базовое разрешение (~500 cpi) */
-    {0x63, 0x04}, /* Линейный отклик без скачкообразного ускорения */
+    {0x60, 0xE4}, /* OFN Engine configuration from the ADBS-A320 datasheet */
+    {0x62, 0x12}, /* Recommended wake resolution and 500 CPI setting */
+    {0x63, 0x0E}, /* Recommended speed-switching configuration */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
     {0x6D, 0xC4}, {0x6E, 0x34}, {0x6F, 0x3C}, {0x70, 0x18}, {0x71, 0x20},
     {0x75, 0x50}, /* Finger Presence Detect */
-    {0x1A, 0x01}, /* Оптимальный ток ИК-диода 30 мА */
+    {0x1A, 0x01}, /* Keep the existing LED setting unchanged */
+};
+
+static const uint8_t a320_verify_regs[][2] = {
+    {0x60, 0xE4},
+    {0x62, 0x12},
+    {0x63, 0x0E},
 };
 
 #define A320_MAX_DRAIN_READS      8
@@ -245,6 +251,23 @@ static int a320_init(const struct device *dev) {
         i2c_reg_write_byte_dt(&cfg->i2c, a320_init_regs[i][0], a320_init_regs[i][1]);
     }
     k_msleep(10);
+
+    /* Verify the key OFN configuration registers without changing LED drive. */
+    for (size_t i = 0; i < ARRAY_SIZE(a320_verify_regs); i++) {
+        uint8_t value = 0;
+        int ret = i2c_reg_read_byte_dt(&cfg->i2c, a320_verify_regs[i][0], &value);
+
+        if (ret < 0) {
+            LOG_WRN("Config readback failed: reg 0x%02X, error %d",
+                    a320_verify_regs[i][0], ret);
+        } else if (value != a320_verify_regs[i][1]) {
+            LOG_WRN("Config mismatch: reg 0x%02X expected 0x%02X, got 0x%02X",
+                    a320_verify_regs[i][0], a320_verify_regs[i][1], value);
+        } else {
+            LOG_INF("Config verified: reg 0x%02X = 0x%02X",
+                    a320_verify_regs[i][0], value);
+        }
+    }
 
     i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
     i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &dummy);
