@@ -17,6 +17,7 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 #define A320_REG_SOFT_RESET     0x3A
 
 #define A320_MIN_SQUAL          22
+#define A320_MOTION_DIVISOR     3
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -30,6 +31,8 @@ struct a320_data {
     struct k_work_delayable work;
     uint8_t idle_ticks;
     uint32_t last_motion_ms;
+    int32_t remainder_x;
+    int32_t remainder_y;
 };
 static const uint8_t a320_init_regs[][2] = {
     {0x60, 0xE4}, /* Стандартный режим OFN Engine + FPD */
@@ -115,11 +118,24 @@ static void a320_work_handler(struct k_work *work) {
 
         if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
             data->idle_ticks = 0;
-            if (dx != 0) {
-                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+
+            data->remainder_x += dx;
+            data->remainder_y += dy;
+
+            int32_t out_x = data->remainder_x / A320_MOTION_DIVISOR;
+            int32_t out_y = data->remainder_y / A320_MOTION_DIVISOR;
+
+            data->remainder_x -= out_x * A320_MOTION_DIVISOR;
+            data->remainder_y -= out_y * A320_MOTION_DIVISOR;
+
+            if (out_x != 0) {
+                input_report_rel(data->dev, INPUT_REL_X, out_x,
+                                 (out_y == 0), K_FOREVER);
             }
-            if (dy != 0) {
-                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+
+            if (out_y != 0) {
+                input_report_rel(data->dev, INPUT_REL_Y, out_y,
+                                 true, K_FOREVER);
             }
         } else {
             data->idle_ticks++;
