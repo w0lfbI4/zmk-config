@@ -33,7 +33,6 @@ struct a320_data {
     uint8_t idle_ticks;
     uint32_t last_motion_ms;
     uint32_t last_verify_ms;
-    uint32_t last_identity_ms;
     int32_t remainder_x;
     int32_t remainder_y;
 };
@@ -59,78 +58,7 @@ static const uint8_t a320_verify_regs[][2] = {
 };
 
 #define A320_MAX_DRAIN_READS      8
-#define A320_IDENTITY_INTERVAL_MS 5000U
 
-/*
- * nice!nano v2 Pro Micro I2C pins:
- * SDA = P0.17, SCL = P0.20.
- * Sample the MCU side of the level shifter when an I2C transaction fails.
- */
-static void a320_log_i2c_lines(void)
-{
-    const struct device *gpio0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
-
-    if (!device_is_ready(gpio0)) {
-        LOG_ERR("I2C line state unavailable: GPIO0 not ready");
-        return;
-    }
-
-    int sda = gpio_pin_get_raw(gpio0, 17);
-    int scl = gpio_pin_get_raw(gpio0, 20);
-
-    LOG_ERR("I2C lines at MCU: SDA(P0.17)=%d SCL(P0.20)=%d (0=LOW, 1=HIGH)",
-            sda, scl);
-}
-
-/*
- * Read the four A320 identification registers. These reads are non-destructive
- * and do not alter sensor configuration or motion data.
- */
-static void a320_read_identity(const struct a320_config *cfg, const char *stage)
-{
-    static const struct {
-        uint8_t reg;
-        uint8_t expected;
-        const char *name;
-    } ids[] = {
-        {0x00, 0x83, "Product_ID"},
-        {0x01, 0x01, "Revision_ID"},
-        {0x3E, 0xFE, "Inverse_Revision_ID"},
-        {0x3F, 0x7C, "Inverse_Product_ID"},
-    };
-    bool all_match = true;
-    bool read_error = false;
-
-    LOG_INF("A320 identity check (%s):", stage);
-
-    for (size_t i = 0; i < ARRAY_SIZE(ids); i++) {
-        uint8_t value = 0;
-        int ret = i2c_reg_read_byte_dt(&cfg->i2c, ids[i].reg, &value);
-
-        if (ret < 0) {
-            read_error = true;
-            all_match = false;
-            LOG_WRN("Identity read failed: %s reg 0x%02X, error %d",
-                    ids[i].name, ids[i].reg, ret);
-        } else {
-            bool match = value == ids[i].expected;
-            if (!match) {
-                all_match = false;
-            }
-            LOG_INF("Identity %s reg 0x%02X: got 0x%02X, expected 0x%02X (%s)",
-                    ids[i].name, ids[i].reg, value, ids[i].expected,
-                    match ? "MATCH" : "MISMATCH");
-        }
-    }
-
-    if (read_error) {
-        LOG_WRN("A320 ID READ ERROR (%s)", stage);
-    } else if (all_match) {
-        LOG_INF("A320 ID MATCH (%s)", stage);
-    } else {
-        LOG_WRN("A320 ID MISMATCH (%s)", stage);
-    }
-}
 
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
@@ -142,14 +70,7 @@ static void a320_work_handler(struct k_work *work) {
     bool drain_limit_reached = false;
     uint32_t verify_now = k_uptime_get_32();
 
-    /* Repeat identity reads every 5 seconds so logs can be captured after boot. */
-    if ((uint32_t)(verify_now - data->last_identity_ms) >=
-        A320_IDENTITY_INTERVAL_MS) {
-        data->last_identity_ms = verify_now;
-        a320_read_identity(cfg, "periodic");
-    }
-
-    /* Read back the three configuration registers every 30 seconds. */
+    /* Read back the active configuration every 30 seconds. */
     if ((uint32_t)(verify_now - data->last_verify_ms) >= 30000U) {
         data->last_verify_ms = verify_now;
 
@@ -179,7 +100,6 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
                     A320_REG_MOTION, ret);
-            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -199,7 +119,6 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
                     A320_REG_DELTA_X, ret);
-            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -208,7 +127,6 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
                     A320_REG_DELTA_Y, ret);
-            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -217,7 +135,6 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
                     A320_REG_SQUAL, ret);
-            a320_log_i2c_lines();
             data->idle_ticks++;
             continue;
         }
@@ -320,7 +237,6 @@ static int a320_init(const struct device *dev) {
     data->dev = dev;
     data->idle_ticks = 0;
     data->last_verify_ms = k_uptime_get_32();
-    data->last_identity_ms = k_uptime_get_32();
     k_work_init_delayable(&data->work, a320_work_handler);
 
     if (gpio_is_ready_dt(&cfg->reset_gpio)) {
@@ -367,8 +283,8 @@ static int a320_init(const struct device *dev) {
     gpio_add_callback(cfg->irq_gpio.port, &data->irq_cb);
     gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_EDGE_TO_ACTIVE);
 
-    /* Start delayed polling unconditionally; identity is checked every 5 s. */
-    k_work_schedule(&data->work, K_MSEC(A320_IDENTITY_INTERVAL_MS));
+    /* Start periodic motion polling. */
+    k_work_schedule(&data->work, K_MSEC(8));
 
     return 0;
 }
