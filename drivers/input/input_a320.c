@@ -48,6 +48,27 @@ static const uint8_t a320_init_regs[][2] = {
 
 #define A320_MAX_DRAIN_READS      8
 
+/*
+ * nice!nano v2 Pro Micro I2C pins:
+ * SDA = P0.17, SCL = P0.20.
+ * Sample the MCU side of the level shifter when an I2C transaction fails.
+ */
+static void a320_log_i2c_lines(void)
+{
+    const struct device *gpio0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+
+    if (!device_is_ready(gpio0)) {
+        LOG_ERR("I2C line state unavailable: GPIO0 not ready");
+        return;
+    }
+
+    int sda = gpio_pin_get_raw(gpio0, 17);
+    int scl = gpio_pin_get_raw(gpio0, 20);
+
+    LOG_ERR("I2C lines at MCU: SDA(P0.17)=%d SCL(P0.20)=%d (0=LOW, 1=HIGH)",
+            sda, scl);
+}
+
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
@@ -66,6 +87,7 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
                     A320_REG_MOTION, ret);
+            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -85,6 +107,7 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
                     A320_REG_DELTA_X, ret);
+            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -93,6 +116,7 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
                     A320_REG_DELTA_Y, ret);
+            a320_log_i2c_lines();
             data->idle_ticks++;
             break;
         }
@@ -101,6 +125,7 @@ static void a320_work_handler(struct k_work *work) {
         if (ret < 0) {
             LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
                     A320_REG_SQUAL, ret);
+            a320_log_i2c_lines();
             data->idle_ticks++;
             continue;
         }
