@@ -48,42 +48,67 @@ static void a320_work_handler(struct k_work *work) {
     const struct a320_config *cfg = data->dev->config;
     uint8_t motion = 0, raw_x = 0, raw_y = 0, squal = 0;
 
-    if (i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion) == 0) {
+    int ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion);
+    if (ret == 0) {
         if (motion & 0x10) {
-            i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
+            LOG_WRN("MOTION OVF set (MOTION=0x%02X); clearing motion register", motion);
+            ret = i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_MOTION, 0x00);
+            if (ret < 0) {
+                LOG_ERR("I2C write failed: reg 0x%02X, error %d",
+                        A320_REG_MOTION, ret);
+            }
             data->idle_ticks = 0;
         } else if (motion & 0x80) {
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
-            i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
-
-            int8_t dx = (int8_t)raw_x;
-            int8_t dy = (int8_t)raw_y;
-            
-            uint32_t now = k_uptime_get_32();
-            uint32_t dt = data->last_motion_ms
-                              ? now - data->last_motion_ms
-                              : 0;
-
-            data->last_motion_ms = now;
-
-            LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
-                    motion, dx, dy, squal, dt);
-            if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
-                data->idle_ticks = 0;
-                if (dx != 0) {
-                    input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
-                }
-                if (dy != 0) {
-                    input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
-                }
-            } else {
+            ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
+            if (ret < 0) {
+                LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
+                        A320_REG_DELTA_X, ret);
                 data->idle_ticks++;
+            } else {
+                ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
+                if (ret < 0) {
+                    LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
+                            A320_REG_DELTA_Y, ret);
+                    data->idle_ticks++;
+                } else {
+                    ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
+                    if (ret < 0) {
+                        LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
+                                A320_REG_SQUAL, ret);
+                        data->idle_ticks++;
+                    } else {
+                        int8_t dx = (int8_t)raw_x;
+                        int8_t dy = (int8_t)raw_y;
+
+                        uint32_t now = k_uptime_get_32();
+                        uint32_t dt = data->last_motion_ms
+                                          ? now - data->last_motion_ms
+                                          : 0;
+
+                        data->last_motion_ms = now;
+
+                        LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
+                                motion, dx, dy, squal, dt);
+                        if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
+                            data->idle_ticks = 0;
+                            if (dx != 0) {
+                                input_report_rel(data->dev, INPUT_REL_X, dx, (dy == 0), K_FOREVER);
+                            }
+                            if (dy != 0) {
+                                input_report_rel(data->dev, INPUT_REL_Y, dy, true, K_FOREVER);
+                            }
+                        } else {
+                            data->idle_ticks++;
+                        }
+                    }
+                }
             }
         } else {
             data->idle_ticks++;
         }
     } else {
+        LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
+                A320_REG_MOTION, ret);
         data->idle_ticks++;
     }
 
