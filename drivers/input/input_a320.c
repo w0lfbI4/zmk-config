@@ -59,7 +59,9 @@ static void a320_work_handler(struct k_work *work) {
 
             int8_t dx = (int8_t)raw_x;
             int8_t dy = (int8_t)raw_y;
-
+            
+            LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u",
+                motion, dx, dy, squal);
             if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
                 data->idle_ticks = 0;
                 if (dx != 0) {
