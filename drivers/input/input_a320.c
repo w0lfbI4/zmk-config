@@ -38,8 +38,10 @@ struct a320_data {
     int32_t remainder_y;
 };
 static const uint8_t a320_init_regs[][2] = {
-    {0x60, 0xA4}, /* OFN engine enabled; speed switching disabled for fixed-CPI test */
+    {0x60, 0xB4}, /* Enable XY quantization; keep other OFN settings unchanged */
     {0x62, 0x12}, /* Recommended wake resolution and 500 CPI setting */
+    {0x73, 0x99}, /* Datasheet reset-default XY quantization control */
+    {0x74, 0x02}, /* Datasheet reset-default XY quantization threshold */
     {0x63, 0x0E}, /* Recommended speed-switching configuration */
     {0x64, 0x08}, {0x65, 0x06}, {0x66, 0x40}, {0x67, 0x08},
     {0x68, 0x48}, {0x69, 0x0A}, {0x6A, 0x50}, {0x6B, 0x48},
@@ -49,9 +51,11 @@ static const uint8_t a320_init_regs[][2] = {
 };
 
 static const uint8_t a320_verify_regs[][2] = {
-    {0x60, 0xA4},
+    {0x60, 0xB4},
     {0x62, 0x12},
     {0x63, 0x0E},
+    {0x73, 0x99},
+    {0x74, 0x02},
 };
 
 #define A320_MAX_DRAIN_READS      8
