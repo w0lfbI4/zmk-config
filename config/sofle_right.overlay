@@ -1,6 +1,9 @@
 #include "sofle.overlay"
 
 &pro_micro_i2c {
+    /* Lower I2C clock to standard mode (100 kHz) for bus-stability testing. */
+    clock-frequency = <100000>;
+
     trackpad: trackpad@3b {
         compatible = "avago,a320";
         reg = <0x3b>;
