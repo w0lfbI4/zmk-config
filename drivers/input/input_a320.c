@@ -76,6 +76,56 @@ static void a320_log_i2c_lines(void)
             sda, scl);
 }
 
+/*
+ * Read the four A320 identification registers. These reads are non-destructive
+ * and do not alter sensor configuration or motion data.
+ */
+static void a320_read_identity(const struct a320_config *cfg, const char *stage)
+{
+    static const struct {
+        uint8_t reg;
+        uint8_t expected;
+        const char *name;
+    } ids[] = {
+        {0x00, 0x83, "Product_ID"},
+        {0x01, 0x01, "Revision_ID"},
+        {0x3E, 0xFE, "Inverse_Revision_ID"},
+        {0x3F, 0x7C, "Inverse_Product_ID"},
+    };
+    bool all_match = true;
+    bool read_error = false;
+
+    LOG_INF("A320 identity check (%s):", stage);
+
+    for (size_t i = 0; i < ARRAY_SIZE(ids); i++) {
+        uint8_t value = 0;
+        int ret = i2c_reg_read_byte_dt(&cfg->i2c, ids[i].reg, &value);
+
+        if (ret < 0) {
+            read_error = true;
+            all_match = false;
+            LOG_WRN("Identity read failed: %s reg 0x%02X, error %d",
+                    ids[i].name, ids[i].reg, ret);
+        } else {
+            bool match = value == ids[i].expected;
+            if (!match) {
+                all_match = false;
+            }
+            LOG_INF("Identity %s reg 0x%02X: got 0x%02X, expected 0x%02X (%s)",
+                    ids[i].name, ids[i].reg, value, ids[i].expected,
+                    match ? "MATCH" : "MISMATCH");
+        }
+    }
+
+    if (read_error) {
+        LOG_WRN("A320 ID READ ERROR (%s)", stage);
+    } else if (all_match) {
+        LOG_INF("A320 ID MATCH (%s)", stage);
+    } else {
+        LOG_WRN("A320 ID MISMATCH (%s)", stage);
+    }
+}
+
 static void a320_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct a320_data *data = CONTAINER_OF(dwork, struct a320_data, work);
@@ -259,6 +309,9 @@ static int a320_init(const struct device *dev) {
     data->last_verify_ms = k_uptime_get_32();
     k_work_init_delayable(&data->work, a320_work_handler);
 
+    /* Read identity before reset, then again after reset and before config writes. */
+    a320_read_identity(cfg, "before reset");
+
     if (gpio_is_ready_dt(&cfg->reset_gpio)) {
         gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_INACTIVE);
         k_msleep(100);
@@ -270,6 +323,8 @@ static int a320_init(const struct device *dev) {
         i2c_reg_write_byte_dt(&cfg->i2c, A320_REG_SOFT_RESET, 0x5A);
         k_msleep(100);
     }
+
+    a320_read_identity(cfg, "after reset");
 
     for (size_t i = 0; i < ARRAY_SIZE(a320_init_regs); i++) {
         i2c_reg_write_byte_dt(&cfg->i2c, a320_init_regs[i][0], a320_init_regs[i][1]);
