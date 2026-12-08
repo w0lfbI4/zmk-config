@@ -17,7 +17,6 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 #define A320_REG_SOFT_RESET     0x3A
 
 #define A320_MIN_SQUAL          22
-#define A320_MOTION_DIVISOR     3
 #define A320_MAX_DELTA          32
 
 struct a320_config {
@@ -33,8 +32,6 @@ struct a320_data {
     uint8_t idle_ticks;
     uint32_t last_motion_ms;
     uint32_t last_verify_ms;
-    int32_t remainder_x;
-    int32_t remainder_y;
 };
 static const uint8_t a320_init_regs[][2] = {
     {0x60, 0xB4}, /* Enable XY quantization; keep other OFN settings unchanged */
@@ -174,14 +171,8 @@ static void a320_work_handler(struct k_work *work) {
                 filtered_y = -A320_MAX_DELTA;
             }
 
-            data->remainder_x += filtered_x;
-            data->remainder_y += filtered_y;
-
-            int32_t out_x = data->remainder_x / A320_MOTION_DIVISOR;
-            int32_t out_y = data->remainder_y / A320_MOTION_DIVISOR;
-
-            data->remainder_x -= out_x * A320_MOTION_DIVISOR;
-            data->remainder_y -= out_y * A320_MOTION_DIVISOR;
+            int32_t out_x = filtered_x;
+            int32_t out_y = filtered_y;
 
             if (out_x != 0) {
                 input_report_rel(data->dev, INPUT_REL_X, out_x,
