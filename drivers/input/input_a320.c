@@ -130,11 +130,20 @@ static void a320_work_handler(struct k_work *work) {
         }
     }
 
+    /*
+     * Diagnostic mode: keep polling even after several empty reads.
+     * This distinguishes a missed IRQ from the sensor stopping its reports.
+     */
+    int irq_state = gpio_pin_get_dt(&cfg->irq_gpio);
+    LOG_DBG("Poll status: IRQ=%d, idle_ticks=%u, drain_limit=%d",
+            irq_state, data->idle_ticks, drain_limit_reached);
+
     if (drain_limit_reached) {
         /* More motion may remain; continue draining in a fresh work item. */
         data->idle_ticks = 0;
         k_work_schedule(&data->work, K_NO_WAIT);
-    } else if (data->idle_ticks < 5 || gpio_pin_get_dt(&cfg->irq_gpio) > 0) {
+    } else {
+        /* Do not rely on IRQ to restart polling during this diagnostic test. */
         k_work_schedule(&data->work, K_MSEC(8));
     }
 }
