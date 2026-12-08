@@ -29,6 +29,7 @@ struct a320_data {
     struct gpio_callback irq_cb;
     struct k_work_delayable work;
     uint8_t idle_ticks;
+    uint32_t last_motion_ms;
 };
 
 static const uint8_t a320_init_regs[][2] = {
