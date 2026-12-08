@@ -18,6 +18,7 @@ LOG_MODULE_REGISTER(a320, LOG_LEVEL_INF);
 
 #define A320_MIN_SQUAL          22
 #define A320_MOTION_DIVISOR     3
+#define A320_MAX_DELTA          32
 
 struct a320_config {
     struct i2c_dt_spec i2c;
@@ -119,8 +120,28 @@ static void a320_work_handler(struct k_work *work) {
         if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
             data->idle_ticks = 0;
 
-            data->remainder_x += dx;
-            data->remainder_y += dy;
+            /*
+             * Limit unusually large per-sample deltas so accumulated bursts
+             * cannot produce abrupt cursor jumps. Raw values remain in the
+             * diagnostic log above.
+             */
+            int32_t filtered_x = dx;
+            int32_t filtered_y = dy;
+
+            if (filtered_x > A320_MAX_DELTA) {
+                filtered_x = A320_MAX_DELTA;
+            } else if (filtered_x < -A320_MAX_DELTA) {
+                filtered_x = -A320_MAX_DELTA;
+            }
+
+            if (filtered_y > A320_MAX_DELTA) {
+                filtered_y = A320_MAX_DELTA;
+            } else if (filtered_y < -A320_MAX_DELTA) {
+                filtered_y = -A320_MAX_DELTA;
+            }
+
+            data->remainder_x += filtered_x;
+            data->remainder_y += filtered_y;
 
             int32_t out_x = data->remainder_x / A320_MOTION_DIVISOR;
             int32_t out_y = data->remainder_y / A320_MOTION_DIVISOR;
