@@ -1,4 +1,5 @@
 #include "sofle.overlay"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 
 &pro_micro_i2c {
     /* Lower I2C clock to standard mode (100 kHz) for bus-stability testing. */
@@ -15,5 +16,22 @@
 
 &trackpad_split {
     device = <&trackpad>;
+};
+
+/ {
+    mouse_button_gpio: mouse_button_gpio {
+        compatible = "gpio-keys";
+        status = "okay";
+
+        mouse_button {
+            gpios = <&gpio1 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>; /* P1.01 / P101 */
+            zephyr,code = <INPUT_BTN_0>;
+            label = "Mouse button";
+        };
+    };
+};
+
+&mouse_button_split {
+    device = <&mouse_button_gpio>;
 };
 //end
