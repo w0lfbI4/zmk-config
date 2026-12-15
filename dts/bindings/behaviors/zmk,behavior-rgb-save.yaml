@@ -1,0 +1,5 @@
+description: Behavior to schedule saving the current RGB underglow state
+
+compatible: "zmk,behavior-rgb-save"
+
+include: zero_param.yaml
