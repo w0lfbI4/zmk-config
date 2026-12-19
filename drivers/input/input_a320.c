@@ -74,7 +74,7 @@ static void a320_work_handler(struct k_work *work) {
         for (size_t i = 0; i < ARRAY_SIZE(a320_verify_regs); i++) {
             uint8_t value = 0;
             uint8_t reg = a320_verify_regs[i][0];
-            uint8_t expected = a320_verify_regs[i][1];
+            /* uint8_t expected = a320_verify_regs[i][1]; // used only by the disabled register log */
             int verify_ret = i2c_reg_read_byte_dt(&cfg->i2c, reg, &value);
 
             if (verify_ret < 0) {
@@ -139,9 +139,9 @@ static void a320_work_handler(struct k_work *work) {
         int8_t dx = (int8_t)raw_x;
         int8_t dy = (int8_t)raw_y;
         uint32_t now = k_uptime_get_32();
-        uint32_t dt = data->last_motion_ms
+        /* uint32_t dt = data->last_motion_ms
                           ? now - data->last_motion_ms
-                          : 0;
+                          : 0; // used only by the disabled coordinate log */
 
         data->last_motion_ms = now;
 
@@ -196,7 +196,7 @@ static void a320_work_handler(struct k_work *work) {
      * Diagnostic mode: keep polling even after several empty reads.
      * This distinguishes a missed IRQ from the sensor stopping its reports.
      */
-    int irq_state = gpio_pin_get_dt(&cfg->irq_gpio);
+    /* int irq_state = gpio_pin_get_dt(&cfg->irq_gpio); // used only by the disabled poll-status log */
     /* LOG_DBG("Poll status: IRQ=%d, idle_ticks=%u, drain_limit=%d",
             irq_state, data->idle_ticks, drain_limit_reached); */
 
