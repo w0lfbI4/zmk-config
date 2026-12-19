@@ -92,7 +92,7 @@ jobs:
           p = Path("zmk/app/src/split/bluetooth/central.c")
           s = p.read_text()
           old = '            LOG_DBG("Found an input characteristic");'
-          new = '            LOG_INF("SPLIT_PROBE central characteristic conn=%p value_handle=%u", conn, bt_gatt_attr_value_handle(attr));'
+          new = '            LOG_INF("SPLIT_PROBE central characteristic value_handle=%u", bt_gatt_attr_value_handle(attr));'
           if old not in s:
               raise SystemExit("Could not locate input characteristic discovery log")
           s = s.replace(old, new, 1)
