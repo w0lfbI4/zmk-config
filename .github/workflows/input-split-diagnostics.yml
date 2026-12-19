@@ -28,6 +28,18 @@ jobs:
           west init -l "$GITHUB_WORKSPACE/config"
           west update --fetch-opt=--filter=tree:0
           west zephyr-export
+      - name: Prepare isolated diagnostic config
+        run: |
+          cp -a "$GITHUB_WORKSPACE/config" "$GITHUB_WORKSPACE/diagnostic-config"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("diagnostic-config/sofle.keymap")
+          s = p.read_text()
+          if "&rgb_save" not in s:
+              raise SystemExit("Expected rgb_save reference not found in keymap")
+          p.write_text(s.replace("&rgb_save", "&none"))
+          PY
+
       - name: Add diagnostics to ZMK input-split callback
         run: |
           python3 - <<'PY'
@@ -52,7 +64,7 @@ jobs:
       - name: Build firmware
         shell: sh -x {0}
         run: |
-          west build -s zmk/app -d "$build_dir" -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S "{0}"', matrix.snippet) || '' }} -- -DZMK_CONFIG="$GITHUB_WORKSPACE/config" ${{ matrix.shield && format('-DSHIELD="{0}"', matrix.shield) || '' }} ${{ matrix.cmake-args }}
+          west build -s zmk/app -d "$build_dir" -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S "{0}"', matrix.snippet) || '' }} -- -DZMK_CONFIG="$GITHUB_WORKSPACE/diagnostic-config" ${{ matrix.shield && format('-DSHIELD="{0}"', matrix.shield) || '' }} ${{ matrix.cmake-args }}
       - name: Show build configuration
         if: always()
         run: |
