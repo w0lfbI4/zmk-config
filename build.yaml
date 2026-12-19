@@ -11,10 +11,12 @@ include:
   - board: nice_nano_v2
     shield: sofle_left
     snippet: zmk-usb-logging
+    cmake-args: -DZEPHYR_EXTRA_MODULES=$GITHUB_WORKSPACE
 
   - board: nice_nano_v2
     shield: sofle_right
     snippet: zmk-usb-logging
+    cmake-args: -DZEPHYR_EXTRA_MODULES=$GITHUB_WORKSPACE
 
   - board: nice_nano_v2
     shield: settings_reset
