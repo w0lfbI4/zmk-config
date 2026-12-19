@@ -71,7 +71,7 @@ jobs:
           old = "!peripheral_input_slots[i].reg"
           if s.count(old) != 1:
               raise SystemExit(f"Expected exactly one reg truthiness check, found {s.count(old)}")
-          s = s.replace(old, "false", 1)
+          s = s.replace(old, "!peripheral_input_slots[i].sub.notify", 1)
           if old in s:
               raise SystemExit("reg truthiness check remains in central.c")
           if "input_slot_is_pending" not in s:
