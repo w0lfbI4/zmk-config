@@ -48,8 +48,8 @@ jobs:
           s = p.read_text()
           old = "    void split_input_handler_##n(struct input_event *evt) {"
           new = """    void split_input_handler_##n(struct input_event *evt) {                                        \\
-          LOG_INF("SPLIT_PROBE callback reg=%u dev=%s type=%u code=%u value=%d sync=%d",              \\
-                  DT_INST_REG_ADDR(n), evt->dev->name, evt->type, evt->code, evt->value, evt->sync);"""
+          LOG_INF("SPLIT_PROBE callback reg=%u type=%u code=%u value=%d sync=%d",                     \\
+                  DT_INST_REG_ADDR(n), evt->type, evt->code, evt->value, evt->sync);"""
           if old not in s:
               raise SystemExit("Could not locate split_input_handler; source does not match expected ZMK v0.3")
           s = s.replace(old, new, 1)
