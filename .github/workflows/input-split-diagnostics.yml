@@ -68,8 +68,14 @@ jobs:
       - name: Diagnose unresolved devicetree device ordinal
         if: always()
         run: |
-          echo "=== INPUT GPIO KEYS CONFIG ==="
-          grep -E 'CONFIG_INPUT(_GPIO_KEYS)?=' "$build_dir/zephyr/.config" || true
+          echo "=== INPUT DRIVER CONFIG ==="
+          grep -E 'CONFIG_INPUT(_GPIO_KEYS|_A320)?=' "$build_dir/zephyr/.config" || true
+          echo "=== A320 DRIVER OBJECT ==="
+          find "$build_dir" -iname '*a320*' -o -iname '*input_split*' | head -80
+          echo "=== WEST MODULES ==="
+          west list 2>/dev/null || true
+          echo "=== CMAKE MODULE PATHS ==="
+          grep -E 'ZEPHYR_EXTRA_MODULES|ZEPHYR_MODULES|INPUT_A320' "$build_dir/CMakeCache.txt" || true
           echo "=== DEVICE ORDINAL 32 ==="
           grep -n -B2 -A2 'ORD 32' "$build_dir/zephyr/include/generated/zephyr/devicetree_generated.h" "$build_dir/zephyr/include/generated/devicetree_generated.h" 2>/dev/null || true
           echo "=== DEVICE ORDINAL SYMBOL REFERENCES ==="
