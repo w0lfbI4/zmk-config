@@ -27,6 +27,7 @@
 
     mouse_button_listener: mouse_button_listener {
         compatible = "zmk,input-listener";
+        status = "okay";
         device = <&mouse_button_split>;
         input-processors = <&mouse_button_left_click>;
 
