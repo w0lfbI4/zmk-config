@@ -109,11 +109,11 @@ jobs:
               raise SystemExit("Could not locate peripheral_input_slot definition")
           s = s.replace(old, new, 1)
 
-          import re
-          s, count = re.subn(r'(!peripheral_input_slots\\[i\\]\\.sub\\.ccc_handle\\s*\\|\\|\\s*)!peripheral_input_slots\\[i\\]\\.reg', r'\\1!peripheral_input_slots[i].reg_valid', s, count=1)
-          if count != 1:
-              raise SystemExit("Could not locate pending-slot validity check with regex")
-
+          old = '!peripheral_input_slots[i].reg)'
+          new = '!peripheral_input_slots[i].reg_valid)'
+          if old not in s:
+              raise SystemExit("Could not locate pending-slot validity check")
+          s = s.replace(old, new, 1)
           old = """            peripheral_input_slots[i].reg = 0;
             *slot = &peripheral_input_slots[i];"""
           new = """            peripheral_input_slots[i].reg = 0;
