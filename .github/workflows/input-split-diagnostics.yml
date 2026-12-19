@@ -1,0 +1,74 @@
+name: Build ZMK firmware with input-split diagnostics
+on: [push, workflow_dispatch]
+jobs:
+  matrix:
+    runs-on: ubuntu-22.04
+    outputs:
+      build_matrix: ${{ steps.matrix.outputs.build_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        run: echo "build_matrix=$(yq -oj -I0 'build.yaml')" >> "$GITHUB_OUTPUT"
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: zmkfirmware/zmk-build-arm:stable
+    needs: matrix
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.matrix.outputs.build_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize west workspace
+        run: |
+          echo "build_dir=$(mktemp -d)" >> "$GITHUB_ENV"
+          echo "base_dir=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: West init and update
+        run: |
+          west init -l "$GITHUB_WORKSPACE/config"
+          west update --fetch-opt=--filter=tree:0
+          west zephyr-export
+      - name: Add diagnostics to ZMK input-split callback
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("zmk/app/src/pointing/input_split.c")
+          s = p.read_text()
+          old = "    void split_input_handler_##n(struct input_event *evt) {"
+          new = """    void split_input_handler_##n(struct input_event *evt) {                                        \\
+          LOG_INF("SPLIT_PROBE callback reg=%u dev=%s type=%u code=%u value=%d sync=%d",              \\
+                  DT_INST_REG_ADDR(n), evt->dev->name, evt->type, evt->code, evt->value, evt->sync);"""
+          if old not in s:
+              raise SystemExit("Could not locate split_input_handler; source does not match expected ZMK v0.3")
+          s = s.replace(old, new, 1)
+          old_send = "        zmk_split_peripheral_report_event(&ev);"
+          new_send = """        int split_ret = zmk_split_peripheral_report_event(&ev);                             \\
+          LOG_INF("SPLIT_PROBE transport reg=%u ret=%d", DT_INST_REG_ADDR(n), split_ret);"""
+          if old_send not in s:
+              raise SystemExit("Could not locate peripheral report call")
+          s = s.replace(old_send, new_send, 1)
+          p.write_text(s)
+          PY
+      - name: Build firmware
+        shell: sh -x {0}
+        run: |
+          west build -s zmk/app -d "$build_dir" -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S "{0}"', matrix.snippet) || '' }} -- -DZMK_CONFIG="$GITHUB_WORKSPACE/config" ${{ matrix.shield && format('-DSHIELD="{0}"', matrix.shield) || '' }} ${{ matrix.cmake-args }}
+      - name: Show build configuration
+        if: always()
+        run: |
+          test ! -f "$build_dir/zephyr/.config" || grep -v -e "^#" -e "^$" "$build_dir/zephyr/.config" | sort
+          test ! -f "$build_dir/zephyr/zephyr.dts" || cat "$build_dir/zephyr/zephyr.dts"
+      - name: Package firmware
+        if: success()
+        run: |
+          mkdir -p "$build_dir/artifacts"
+          if [ -f "$build_dir/zephyr/zmk.uf2" ]; then
+            cp "$build_dir/zephyr/zmk.uf2" "$build_dir/artifacts/diagnostic-${{ matrix.shield }}.uf2"
+          elif [ -f "$build_dir/zephyr/zmk.bin" ]; then
+            cp "$build_dir/zephyr/zmk.bin" "$build_dir/artifacts/diagnostic-${{ matrix.shield }}.bin"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: diagnostic-${{ matrix.shield }}-${{ matrix.board }}
+          path: ${{ env.build_dir }}/artifacts
