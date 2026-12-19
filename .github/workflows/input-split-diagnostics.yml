@@ -99,8 +99,8 @@ jobs:
           old = """                input_slot->reg = cpf->description;
                           input_slot->sub.notify = peripheral_input_event_notify_cb;"""
           new = """                input_slot->reg = cpf->description;
-                          LOG_INF("SPLIT_PROBE central CPF conn=%p reg=%u value_handle=%u ccc_handle=%u",
-                                  conn, input_slot->reg, input_slot->sub.value_handle,
+                          LOG_INF("SPLIT_PROBE central CPF reg=%u value_handle=%u ccc_handle=%u",
+                                  input_slot->reg, input_slot->sub.value_handle,
                                   input_slot->sub.ccc_handle);
                           input_slot->sub.notify = peripheral_input_event_notify_cb;"""
           if old not in s:
@@ -109,8 +109,8 @@ jobs:
           old = """                int err = split_central_subscribe(conn, &input_slot->sub);
                           if (err < 0) {"""
           new = """                int err = split_central_subscribe(conn, &input_slot->sub);
-                          LOG_INF("SPLIT_PROBE central subscribe conn=%p reg=%u ret=%d value_handle=%u ccc_handle=%u",
-                                  conn, input_slot->reg, err, input_slot->sub.value_handle,
+                          LOG_INF("SPLIT_PROBE central subscribe reg=%u ret=%d value_handle=%u ccc_handle=%u",
+                                  input_slot->reg, err, input_slot->sub.value_handle,
                                   input_slot->sub.ccc_handle);
                           if (err < 0) {"""
           if old not in s:
@@ -119,17 +119,16 @@ jobs:
           old = """    for (size_t i = 0; i < ARRAY_SIZE(peripheral_input_slots); i++) {
                   if (input_slot_is_open(i) || input_slot_is_pending(i)) {"""
           new = """    for (size_t i = 0; i < ARRAY_SIZE(peripheral_input_slots); i++) {
-                  LOG_INF("SPLIT_PROBE central slot=%u conn=%p reg=%u value_handle=%u ccc_handle=%u pending=%u",
-                          (unsigned int)i, peripheral_input_slots[i].conn,
-                          peripheral_input_slots[i].reg, peripheral_input_slots[i].sub.value_handle,
+                  LOG_INF("SPLIT_PROBE central slot=%u reg=%u value_handle=%u ccc_handle=%u pending=%u",
+                          (unsigned int)i, peripheral_input_slots[i].reg, peripheral_input_slots[i].sub.value_handle,
                           peripheral_input_slots[i].sub.ccc_handle, input_slot_is_pending(i));
                   if (input_slot_is_open(i) || input_slot_is_pending(i)) {"""
           if old not in s:
               raise SystemExit("Could not locate input slot completion loop")
           s = s.replace(old, new, 1)
           old = """    LOG_DBG("[INPUT EVENT] data %p length %u", data, length);"""
-          new = """    LOG_INF("SPLIT_PROBE central notification conn=%p value_handle=%u length=%u",
-                          conn, params->value_handle, length);"""
+          new = """    LOG_INF("SPLIT_PROBE central notification value_handle=%u length=%u",
+                          params->value_handle, length);"""
           if old not in s:
               raise SystemExit("Could not locate input notification log")
           s = s.replace(old, new, 1)
