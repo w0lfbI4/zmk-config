@@ -64,7 +64,7 @@ jobs:
       - name: Build firmware
         shell: sh -x {0}
         run: |
-          west build -s zmk/app -d "$build_dir" -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S "{0}"', matrix.snippet) || '' }} -- -DZMK_CONFIG="$GITHUB_WORKSPACE/diagnostic-config" -DZEPHYR_EXTRA_MODULES="$GITHUB_WORKSPACE" ${{ matrix.shield && format('-DSHIELD="{0}"', matrix.shield) || '' }} ${{ matrix.cmake-args }}
+          west build -s zmk/app -d "$build_dir" -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S "{0}"', matrix.snippet) || '' }} -- -DZMK_CONFIG="$GITHUB_WORKSPACE/diagnostic-config" ${{ matrix.shield && format('-DSHIELD="{0}"', matrix.shield) || '' }} ${{ matrix.cmake-args }}
       - name: Diagnose unresolved devicetree device ordinal
         if: always()
         run: |
