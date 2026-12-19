@@ -114,11 +114,8 @@ jobs:
           if old not in s:
               raise SystemExit("Could not locate pending-slot validity check")
           s = s.replace(old, new, 1)
-          old = """            peripheral_input_slots[i].reg = 0;
-            *slot = &peripheral_input_slots[i];"""
-          new = """            peripheral_input_slots[i].reg = 0;
-            peripheral_input_slots[i].reg_valid = false;
-            *slot = &peripheral_input_slots[i];"""
+          old = '            peripheral_input_slots[i].reg = 0;'
+          new = '            peripheral_input_slots[i].reg = 0;\\n            peripheral_input_slots[i].reg_valid = false;'
           if old not in s:
               raise SystemExit("Could not locate input slot initialization")
           s = s.replace(old, new, 1)
