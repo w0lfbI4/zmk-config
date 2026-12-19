@@ -76,6 +76,50 @@ jobs:
               raise SystemExit("reg truthiness check remains in central.c")
           if "input_slot_is_pending" not in s:
               raise SystemExit("input_slot_is_pending missing from central.c")
+
+          # Trace the central-side GATT discovery, CCC/CPF setup, subscription,
+          # and actual notification callback. These logs identify where RX stops.
+          patches = [
+              (
+                  '    bt_conn_get_info(conn, &info);',
+                  '    bt_conn_get_info(conn, &info);\\n'
+                  '    LOG_INF("SPLIT_RX connected role=%u err=%u", info.role, conn_err);'
+              ),
+              (
+                  '            LOG_DBG("Found an input characteristic");',
+                  '            LOG_DBG("Found an input characteristic");\\n'
+                  '            LOG_INF("SPLIT_RX characteristic handle=%u", bt_gatt_attr_value_handle(attr));'
+              ),
+              (
+                  '                input_slot->sub.ccc_handle = attr->handle;',
+                  '                input_slot->sub.ccc_handle = attr->handle;\\n'
+                  '                LOG_INF("SPLIT_RX CCC handle=%u value_handle=%u", attr->handle, input_slot->sub.value_handle);'
+              ),
+              (
+                  '                input_slot->reg = cpf->description;',
+                  '                input_slot->reg = cpf->description;\\n'
+                  '                LOG_INF("SPLIT_RX CPF reg=%u ccc=%u value=%u", input_slot->reg, input_slot->sub.ccc_handle, input_slot->sub.value_handle);'
+              ),
+              (
+                  '                int err = split_central_subscribe(conn, &input_slot->sub);',
+                  '                int err = split_central_subscribe(conn, &input_slot->sub);\\n'
+                  '                LOG_INF("SPLIT_RX subscribe reg=%u result=%d", input_slot->reg, err);'
+              ),
+              (
+                  '    memcpy(&payload, data, MIN(length, sizeof(struct zmk_split_input_event_payload)));',
+                  '    memcpy(&payload, data, MIN(length, sizeof(struct zmk_split_input_event_payload)));\\n'
+                  '    LOG_INF("SPLIT_RX notification type=%u code=%u value=%d sync=%u", payload.type, payload.code, payload.value, payload.sync);'
+              ),
+              (
+                  '            k_msgq_put(&peripheral_event_msgq, &event_wrapper, K_NO_WAIT);',
+                  '            LOG_INF("SPLIT_RX mapped reg=%u source=%u", peripheral_input_slots[i].reg, event_wrapper.source);\\n'
+                  '            k_msgq_put(&peripheral_event_msgq, &event_wrapper, K_NO_WAIT);'
+              ),
+          ]
+          for old, new in patches:
+              if s.count(old) != 1:
+                  raise SystemExit(f"Expected exactly one central.c anchor: {old!r}; found {s.count(old)}")
+              s = s.replace(old, new, 1)
           p.write_text(s)
           PY
       - name: Build firmware
