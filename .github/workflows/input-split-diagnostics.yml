@@ -81,13 +81,6 @@ jobs:
           # and actual notification callback. These logs identify where RX stops.
           patches = [
               (
-                  '    bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));\\n\\n'
-                  '    bt_conn_get_info(conn, &info);',
-                  '    bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));\\n\\n'
-                  '    bt_conn_get_info(conn, &info);\\n'
-                  '    LOG_INF("SPLIT_RX connected role=%u err=%u", info.role, conn_err);'
-              ),
-              (
                   '            LOG_DBG("Found an input characteristic");',
                   '            LOG_DBG("Found an input characteristic");\n'
                   '            LOG_INF("SPLIT_RX characteristic handle=%u", bt_gatt_attr_value_handle(attr));'
