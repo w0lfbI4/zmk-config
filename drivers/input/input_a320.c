@@ -78,12 +78,12 @@ static void a320_work_handler(struct k_work *work) {
             int verify_ret = i2c_reg_read_byte_dt(&cfg->i2c, reg, &value);
 
             if (verify_ret < 0) {
-                LOG_WRN("Periodic config read failed: reg 0x%02X, error %d",
-                        reg, verify_ret);
+                /* LOG_WRN("Periodic config read failed: reg 0x%02X, error %d",
+                        reg, verify_ret); */
             } else {
-                LOG_INF("Periodic config: reg 0x%02X expected 0x%02X, got 0x%02X (%s)",
+                /* LOG_INF("Periodic config: reg 0x%02X expected 0x%02X, got 0x%02X (%s)",
                         reg, expected, value,
-                        value == expected ? "MATCH" : "MISMATCH");
+                        value == expected ? "MATCH" : "MISMATCH"); */
             }
         }
     }
@@ -95,8 +95,8 @@ static void a320_work_handler(struct k_work *work) {
     for (reads = 0; reads < A320_MAX_DRAIN_READS; reads++) {
         ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_MOTION, &motion);
         if (ret < 0) {
-            LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
-                    A320_REG_MOTION, ret);
+            /* LOG_ERR("I2C read failed: reg 0x%02X (MOTION), error %d",
+                    A320_REG_MOTION, ret); */
             data->idle_ticks++;
             break;
         }
@@ -107,31 +107,31 @@ static void a320_work_handler(struct k_work *work) {
         }
 
         if (motion & 0x10) {
-            LOG_WRN("MOTION OVF set (MOTION=0x%02X); draining deltas without clearing register",
-                    motion);
+            /* LOG_WRN("MOTION OVF set (MOTION=0x%02X); draining deltas without clearing register",
+                    motion); */
         }
 
         /* Read X then Y as required by the A320 motion-data sequence. */
         ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_X, &raw_x);
         if (ret < 0) {
-            LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
-                    A320_REG_DELTA_X, ret);
+            /* LOG_ERR("I2C read failed: reg 0x%02X (DELTA_X), error %d",
+                    A320_REG_DELTA_X, ret); */
             data->idle_ticks++;
             break;
         }
 
         ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_DELTA_Y, &raw_y);
         if (ret < 0) {
-            LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
-                    A320_REG_DELTA_Y, ret);
+            /* LOG_ERR("I2C read failed: reg 0x%02X (DELTA_Y), error %d",
+                    A320_REG_DELTA_Y, ret); */
             data->idle_ticks++;
             break;
         }
 
         ret = i2c_reg_read_byte_dt(&cfg->i2c, A320_REG_SQUAL, &squal);
         if (ret < 0) {
-            LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
-                    A320_REG_SQUAL, ret);
+            /* LOG_ERR("I2C read failed: reg 0x%02X (SQUAL), error %d",
+                    A320_REG_SQUAL, ret); */
             data->idle_ticks++;
             continue;
         }
@@ -145,8 +145,8 @@ static void a320_work_handler(struct k_work *work) {
 
         data->last_motion_ms = now;
 
-        LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
-                motion, dx, dy, squal, dt);
+        /* LOG_INF("MOT: %02X | DX: %d | DY: %d | SQUAL: %u | DT: %u ms",
+                motion, dx, dy, squal, dt); */
 
         if ((dx != 0 || dy != 0) && squal >= A320_MIN_SQUAL) {
             data->idle_ticks = 0;
@@ -197,8 +197,8 @@ static void a320_work_handler(struct k_work *work) {
      * This distinguishes a missed IRQ from the sensor stopping its reports.
      */
     int irq_state = gpio_pin_get_dt(&cfg->irq_gpio);
-    LOG_DBG("Poll status: IRQ=%d, idle_ticks=%u, drain_limit=%d",
-            irq_state, data->idle_ticks, drain_limit_reached);
+    /* LOG_DBG("Poll status: IRQ=%d, idle_ticks=%u, drain_limit=%d",
+            irq_state, data->idle_ticks, drain_limit_reached); */
 
     if (drain_limit_reached) {
         /* More motion may remain; continue draining in a fresh work item. */
@@ -254,14 +254,14 @@ static int a320_init(const struct device *dev) {
         int ret = i2c_reg_read_byte_dt(&cfg->i2c, a320_verify_regs[i][0], &value);
 
         if (ret < 0) {
-            LOG_WRN("Config readback failed: reg 0x%02X, error %d",
-                    a320_verify_regs[i][0], ret);
+            /* LOG_WRN("Config readback failed: reg 0x%02X, error %d",
+                    a320_verify_regs[i][0], ret); */
         } else if (value != a320_verify_regs[i][1]) {
-            LOG_WRN("Config mismatch: reg 0x%02X expected 0x%02X, got 0x%02X",
-                    a320_verify_regs[i][0], a320_verify_regs[i][1], value);
+            /* LOG_WRN("Config mismatch: reg 0x%02X expected 0x%02X, got 0x%02X",
+                    a320_verify_regs[i][0], a320_verify_regs[i][1], value); */
         } else {
-            LOG_INF("Config verified: reg 0x%02X = 0x%02X",
-                    a320_verify_regs[i][0], value);
+            /* LOG_INF("Config verified: reg 0x%02X = 0x%02X",
+                    a320_verify_regs[i][0], value); */
         }
     }
 
