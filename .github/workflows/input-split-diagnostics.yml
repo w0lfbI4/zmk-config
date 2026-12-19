@@ -91,6 +91,50 @@ jobs:
           # and final slot state. This makes reg=0's pending-slot behavior observable.
           p = Path("zmk/app/src/split/bluetooth/central.c")
           s = p.read_text()
+
+          # Fix reg=0 being treated as an uninitialized slot. A separate validity
+          # flag is required because register zero is a legitimate input-split reg.
+          old = """struct peripheral_input_slot {
+              struct bt_conn *conn;
+              struct bt_gatt_subscribe_params sub;
+              uint8_t reg;
+          };"""
+          new = """struct peripheral_input_slot {
+              struct bt_conn *conn;
+              struct bt_gatt_subscribe_params sub;
+              uint8_t reg;
+              bool reg_valid;
+          };"""
+          if old not in s:
+              raise SystemExit("Could not locate peripheral_input_slot definition")
+          s = s.replace(old, new, 1)
+
+          old = """           (!peripheral_input_slots[i].sub.value_handle ||
+            !peripheral_input_slots[i].sub.ccc_handle || !peripheral_input_slots[i].reg);"""
+          new = """           (!peripheral_input_slots[i].sub.value_handle ||
+            !peripheral_input_slots[i].sub.ccc_handle || !peripheral_input_slots[i].reg_valid);"""
+          if old not in s:
+              raise SystemExit("Could not locate pending-slot validity check")
+          s = s.replace(old, new, 1)
+
+          old = """            peripheral_input_slots[i].reg = 0;
+            *slot = &peripheral_input_slots[i];"""
+          new = """            peripheral_input_slots[i].reg = 0;
+            peripheral_input_slots[i].reg_valid = false;
+            *slot = &peripheral_input_slots[i];"""
+          if old not in s:
+              raise SystemExit("Could not locate input slot initialization")
+          s = s.replace(old, new, 1)
+
+          old = """                input_slot->reg = cpf->description;
+                          LOG_INF("SPLIT_PROBE central CPF"""
+          new = """                input_slot->reg = cpf->description;
+                          input_slot->reg_valid = true;
+                          LOG_INF("SPLIT_PROBE central CPF"""
+          if old not in s:
+              raise SystemExit("Could not locate CPF register assignment for validity flag")
+          s = s.replace(old, new, 1)
+
           old = '            LOG_DBG("Found an input characteristic");'
           new = '            LOG_INF("SPLIT_PROBE central characteristic value_handle=%u", bt_gatt_attr_value_handle(attr));'
           if old not in s:
