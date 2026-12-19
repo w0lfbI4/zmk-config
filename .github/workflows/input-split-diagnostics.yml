@@ -63,86 +63,19 @@ jobs:
           s = s.replace(old_send, new_send, 1)
           p.write_text(s)
 
-          # Peripheral-side: show which GATT input characteristic matches each reg,
-          # whether a client enabled notifications, and the actual notify return code.
-          p = Path("zmk/app/src/split/bluetooth/service.c")
-          s = p.read_text()
-          old = """static void split_input_events_ccc(const struct bt_gatt_attr *attr, uint16_t value) {
-              LOG_DBG("value %d", value);
-          }"""
-          new = """static void split_input_events_ccc(const struct bt_gatt_attr *attr, uint16_t value) {
-              LOG_INF("SPLIT_PROBE peripheral CCC attr_handle=%u value=%u", attr->handle, value);
-          }"""
-          if old not in s:
-              raise SystemExit("Could not locate input CCC callback")
-          s = s.replace(old, new, 1)
-          old = """            return bt_gatt_notify(NULL, &split_svc.attrs[i], &payload, sizeof(payload));"""
-          new = """            int notify_ret = bt_gatt_notify(NULL, &split_svc.attrs[i], &payload, sizeof(payload));
-                      LOG_INF("SPLIT_PROBE peripheral notify reg=%u value_handle=%u ccc_handle=%u ret=%d",
-                              reg, split_svc.attrs[i + 1].handle, split_svc.attrs[i + 1].handle + 1,
-                              notify_ret);
-                      return notify_ret;"""
-          if old not in s:
-              raise SystemExit("Could not locate input bt_gatt_notify call")
-          s = s.replace(old, new, 1)
-          p.write_text(s)
-
-          # Central-side: show discovery, CPF reg assignment, CCC handles, subscribe result,
-          # and final slot state. This makes reg=0's pending-slot behavior observable.
+          # ZMK v0.3 treats reg=0 as an uninitialized slot, but 0 is a valid
+          # input-split register. Remove only that truthiness check. Keep the
+          # patch intentionally narrow: no brittle log-string substitutions.
           p = Path("zmk/app/src/split/bluetooth/central.c")
           s = p.read_text()
-
-          # reg=0 is a valid register. Pending state must be determined only
-          # from the GATT handles, never from the register value.
-          import re
-          pattern = r"(!peripheral_input_slots\\[i\\]\\.sub\\.value_handle\\s*\\|\\|\\s*!peripheral_input_slots\\[i\\]\\.sub\\.ccc_handle)\\s*\\|\\|\\s*!peripheral_input_slots\\[i\\]\\.reg"
-          s, count = re.subn(pattern, r"\\1", s, count=1)
-          if count != 1:
-              raise SystemExit("Could not locate pending-slot reg validity clause")
-          if "!peripheral_input_slots[i].reg" in s:
+          old = "!peripheral_input_slots[i].reg"
+          if s.count(old) != 1:
+              raise SystemExit(f"Expected exactly one reg truthiness check, found {s.count(old)}")
+          s = s.replace(old, "false", 1)
+          if old in s:
               raise SystemExit("reg truthiness check remains in central.c")
-
-          old = '            LOG_DBG("Found an input characteristic");'
-          new = '            LOG_INF("SPLIT_PROBE central characteristic value_handle=%u", bt_gatt_attr_value_handle(attr));'
-          if old not in s:
-              raise SystemExit("Could not locate input characteristic discovery log")
-          s = s.replace(old, new, 1)
-          old = """                input_slot->reg = cpf->description;
-                          input_slot->sub.notify = peripheral_input_event_notify_cb;"""
-          new = """                input_slot->reg = cpf->description;
-                          LOG_INF("SPLIT_PROBE central CPF reg=%u value_handle=%u ccc_handle=%u",
-                                  input_slot->reg, input_slot->sub.value_handle,
-                                  input_slot->sub.ccc_handle);
-                          input_slot->sub.notify = peripheral_input_event_notify_cb;"""
-          if old not in s:
-              raise SystemExit("Could not locate CPF reg assignment")
-          s = s.replace(old, new, 1)
-          old = """                int err = split_central_subscribe(conn, &input_slot->sub);
-                          if (err < 0) {"""
-          new = """                int err = split_central_subscribe(conn, &input_slot->sub);
-                          LOG_INF("SPLIT_PROBE central subscribe reg=%u ret=%d value_handle=%u ccc_handle=%u",
-                                  input_slot->reg, err, input_slot->sub.value_handle,
-                                  input_slot->sub.ccc_handle);
-                          if (err < 0) {"""
-          if old not in s:
-              raise SystemExit("Could not locate input subscribe call")
-          s = s.replace(old, new, 1)
-          old = """    for (size_t i = 0; i < ARRAY_SIZE(peripheral_input_slots); i++) {
-                  if (input_slot_is_open(i) || input_slot_is_pending(i)) {"""
-          new = """    for (size_t i = 0; i < ARRAY_SIZE(peripheral_input_slots); i++) {
-                  LOG_INF("SPLIT_PROBE central slot=%u reg=%u value_handle=%u ccc_handle=%u pending=%u",
-                          (unsigned int)i, peripheral_input_slots[i].reg, peripheral_input_slots[i].sub.value_handle,
-                          peripheral_input_slots[i].sub.ccc_handle, input_slot_is_pending(i));
-                  if (input_slot_is_open(i) || input_slot_is_pending(i)) {"""
-          if old not in s:
-              raise SystemExit("Could not locate input slot completion loop")
-          s = s.replace(old, new, 1)
-          old = """    LOG_DBG("[INPUT EVENT] data %p length %u", data, length);"""
-          new = """    LOG_INF("SPLIT_PROBE central notification value_handle=%u length=%u",
-                          params->value_handle, length);"""
-          if old not in s:
-              raise SystemExit("Could not locate input notification log")
-          s = s.replace(old, new, 1)
+          if "input_slot_is_pending" not in s:
+              raise SystemExit("input_slot_is_pending missing from central.c")
           p.write_text(s)
           PY
       - name: Build firmware
