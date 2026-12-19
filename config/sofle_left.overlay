@@ -8,33 +8,15 @@
     /* input-processors = <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP | INPUT_TRANSFORM_X_INVERT)>; */
 };
 
- / {
-    mouse_button_left_click: mouse_button_left_click {
-        compatible = "zmk,input-processor-behaviors";
-        #input-processor-cells = <0>;
-        type = <INPUT_EV_KEY>;
-        codes = <INPUT_BTN_0>;
-        bindings = <&mkp MB1>;
-    };
-
-    mouse_button_right_click: mouse_button_right_click {
-        compatible = "zmk,input-processor-behaviors";
-        #input-processor-cells = <0>;
-        type = <INPUT_EV_KEY>;
-        codes = <INPUT_BTN_0>;
-        bindings = <&mkp MB2>;
-    };
-
+/ {
+    /*
+     * INPUT_BTN_0 is handled directly by ZMK's input-listener as mouse button 1.
+     * Keep this listener free of input processors while diagnosing split delivery.
+     */
     mouse_button_listener: mouse_button_listener {
         compatible = "zmk,input-listener";
         status = "okay";
         device = <&mouse_button_split>;
-        input-processors = <&mouse_button_left_click>;
-
-        raise {
-            layers = <2>;
-            input-processors = <&mouse_button_right_click>;
-        };
     };
 };
 //end
