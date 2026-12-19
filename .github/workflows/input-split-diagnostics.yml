@@ -109,10 +109,8 @@ jobs:
               raise SystemExit("Could not locate peripheral_input_slot definition")
           s = s.replace(old, new, 1)
 
-          old = """           (!peripheral_input_slots[i].sub.value_handle ||
-            !peripheral_input_slots[i].sub.ccc_handle || !peripheral_input_slots[i].reg);"""
-          new = """           (!peripheral_input_slots[i].sub.value_handle ||
-            !peripheral_input_slots[i].sub.ccc_handle || !peripheral_input_slots[i].reg_valid);"""
+          old = '            !peripheral_input_slots[i].reg);'
+          new = '            !peripheral_input_slots[i].reg_valid);'
           if old not in s:
               raise SystemExit("Could not locate pending-slot validity check")
           s = s.replace(old, new, 1)
